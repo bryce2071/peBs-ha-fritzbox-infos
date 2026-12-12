@@ -28,20 +28,29 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
   dem Auflegen; dazu das Ereignis `pebs_fritzbox_klingelt`, solange es klingelt. Ohne ihn wird die Anrufliste
   regelmäßig geholt (Standard jede Minute).
 - **Über die FRITZ!Box wählen** (Wählhilfe): die Box klingelt dein Telefon an und wählt nach dem Abnehmen.
+- **Anrufbeantworter**: Nachrichten der FRITZ!Box in Home Assistant **anhören** (die Aufnahme wird erst beim Abspielen
+  geholt, für den Browser in WAV umgewandelt und nicht gespeichert), als gehört oder neu markieren und **in der
+  FRITZ!Box löschen** – einzeln oder alle abgehörten. Beim Anhören wird die Nachricht auch in der Box als gehört
+  markiert. Bei einem Rückruf mit Nachricht gibt es „Nachricht anhören“ auch im peBs Assistent.
 - **peBs Assistent**: offene Rückrufe stehen dort unter „Zu entscheiden“ (Erledigt, Übernimmt …, Später, kein Rückruf
-  nötig, nie mehr melden) – über die Dienste `assistent_offen` und `assistent_entscheiden`.
+  nötig, nie mehr melden, Nachricht anhören) – über die Dienste `assistent_offen` und `assistent_entscheiden`. Dort
+  werden Rückrufe bearbeitet; die Karte springt mit „… Rückrufe offen“ hin.
 
 ## Karte
 
 `type: custom:pebs-fritzbox-karte` (wird automatisch geladen, keine Ressource nötig) mit den Reitern
 
-- **Rückrufe** – offene Rückrufe mit *Anrufen*, *Erledigt*, *In 2 Std.* und unter *Mehr*: wer zurückruft, „immer an …“,
-  Notiz, über die FRITZ!Box wählen, kein Rückruf nötig, nie mehr melden. Darunter die erledigten der letzten 14 Tage.
-- **Anrufliste** – alle Anrufe der letzten 14 Tage mit Filter und Suche, je Anruf wer die Meldung bekommt und warum.
+- **Anrufliste** – alle Anrufe der letzten 14 Tage mit Filter und Suche, je Anruf wer die Meldung bekommt und warum,
+  „immer an …“ bzw. „nie melden“ für die Nummer und bei Anrufen mit Nachricht *Nachricht anhören*.
+- **Anrufbeantworter** – Nachrichten der FRITZ!Box mit *Anhören* (Spieler oben im Reiter), *Als gehört/neu markieren*,
+  *Löschen* (in der FRITZ!Box) und *Alle abgehörten löschen*.
 - **Einstellungen** – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
   festgelegte Nummern), was gemeldet wird, Erinnerung und Ruhezeit, Verbindung, zuletzt gesendete Meldungen.
 
-Optionen: `tab` (`rueckrufe` | `anrufe` | `einstellungen`), `titel`. Jeder Reiter hat unten zugeklappte Erklärungen.
+Offene Rückrufe zeigt die Karte nicht selbst: oben führt der Knopf „… Rückrufe offen“ in den peBs Assistent
+(„Zu entscheiden“, nur die Rückrufe). Ohne den Assistenten öffnet er die Adresse aus *Einstellungen → Link*.
+
+Optionen: `tab` (`anrufe` | `ab` | `einstellungen`), `titel`. Jeder Reiter hat unten zugeklappte Erklärungen.
 
 ## Einrichtung
 
@@ -59,6 +68,8 @@ Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung ü
 - `sensor.pebs_fritzbox_offene_rueckrufe` (Anzahl, Attribut `rueckrufe`), `sensor.pebs_fritzbox_letzter_anruf`
 - `todo.pebs_fritzbox_rueckrufe` – abhaken = erledigt, löschen = kein Rückruf nötig
 - Ereignisse `pebs_fritzbox_anruf` (jeder neue Eintrag der Anrufliste, mit `fuer`) und `pebs_fritzbox_klingelt`
+- Aufnahme einer Nachricht: `GET /api/pebs_fritzbox/ab/<anrufbeantworter>/<nachricht>` (angemeldet oder mit
+  `auth/sign_path` signiert) liefert WAV
 
 | Dienst | Zweck |
 |---|---|
@@ -69,6 +80,7 @@ Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung ü
 | `pebs_fritzbox.regel` | Nummer immer bestimmten Personen melden, nie melden oder Regel löschen |
 | `pebs_fritzbox.test` | Testmeldung an eine Person (App, WhatsApp, E-Mail) |
 | `pebs_fritzbox.waehlen` | über die Wählhilfe der FRITZ!Box anrufen |
+| `pebs_fritzbox.anrufbeantworter` | Nachrichten neu lesen, löschen, als gehört/neu markieren, alle abgehörten löschen |
 | `pebs_fritzbox.assistent_offen` / `assistent_entscheiden` | für „Zu entscheiden“ im peBs Assistent |
 
 ## Entwicklung

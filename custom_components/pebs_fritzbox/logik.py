@@ -299,6 +299,7 @@ def anrufliste_lesen(xml_text: str, zone: tzinfo) -> list[dict[str, Any]]:
             "port": port,
             "dauer_min": dauer,
             "nachricht": bool(_t(c, "Path")) or (art == "ab" and dauer > 0),
+            "ab": list(ab_kennung(_t(c, "Path")) or []) or None,
         })
     aus.sort(key=lambda a: (a["zeit"], a["id"]), reverse=True)
     return aus
@@ -378,6 +379,153 @@ def monitor_zeile(zeile: str) -> dict[str, Any] | None:
     if art == "DISCONNECT":
         return {"art": art, "verbindung": t(2), "dauer_s": int(t(3)) if t(3).isdigit() else 0}
     return None
+
+
+# ---------------------------------------------------------------- Anrufbeantworter
+
+
+def ab_pfad(pfad: Any) -> str:
+    """Pfad der Aufnahme zum Herunterladen (/download.lua?path=/data/tam/rec/rec.0.002)."""
+    p = str(pfad or "").strip()
+    if not p:
+        return ""
+    if p.startswith("/download.lua"):
+        return p
+    return "/download.lua?path=" + p
+
+
+def ab_kennung(pfad: Any) -> tuple[int, int] | None:
+    """(Anrufbeantworter, Nachricht) aus dem Dateinamen rec.<tam>.<nr>."""
+    m = re.search(r"rec\.(\d+)\.(\d+)", str(pfad or ""))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def ab_liste_lesen(xml_text: str) -> list[dict[str, Any]]:
+    """Antwort von X_AVM-DE_TAM GetList → Anrufbeantworter mit Nummer, Name, an/aus."""
+    wurzel = _xml(xml_text)
+    if wurzel is None:
+        return []
+    aus = []
+    for item in wurzel.iter("Item"):
+        try:
+            nr = int(_t(item, "Index") or 0)
+        except ValueError:
+            continue
+        aus.append({"index": nr, "name": text(_t(item, "Name"), 40) or f"Anrufbeantworter {nr + 1}",
+                    "an": _t(item, "Enable") == "1", "anzeigen": _t(item, "Display") != "0"})
+    return aus
+
+
+def ab_nachrichten_lesen(xml_text: str, zone: tzinfo) -> list[dict[str, Any]]:
+    """Nachrichtenliste eines Anrufbeantworters (GetMessageList) → Nachrichten, neueste zuerst."""
+    wurzel = _xml(xml_text)
+    if wurzel is None:
+        raise ValueError("Nachrichtenliste nicht lesbar")
+    aus = []
+    for m in wurzel.iter("Message"):
+        try:
+            nr = int(_t(m, "Index"))
+            tam = int(_t(m, "Tam") or 0)
+        except ValueError:
+            continue
+        datum = _datum(_t(m, "Date"), zone)
+        nummer = _t(m, "Number")
+        aus.append({
+            "schluessel": f"{tam}-{nr}",
+            "tam": tam,
+            "index": nr,
+            "zeit": iso(datum),
+            "dauer_min": _dauer_min(_t(m, "Duration")),
+            "neu": _t(m, "New") == "1",
+            "name": text(_t(m, "Name"), 80),
+            "norm": nummer_norm(nummer),
+            "eigene": nummer_norm(_t(m, "Called")),
+            "im_buch": _t(m, "Inbook") == "1",
+            "pfad": ab_pfad(_t(m, "Path")),
+        })
+    aus.sort(key=lambda x: (x.get("zeit") or "", x["index"]), reverse=True)
+    return aus
+
+
+def ab_zu_anruf(nachricht: dict[str, Any], anrufe: list[dict[str, Any]]) -> str | None:
+    """Der Anruf in der Anrufliste zu einer Nachricht: gleiche Aufnahme (Pfad) oder gleiche Nummer ±3 Minuten."""
+    kennung = (nachricht.get("tam"), nachricht.get("index"))
+    zeit_n = zeit(nachricht.get("zeit"))
+    for a in anrufe:
+        if a.get("art") != "ab":
+            continue
+        if a.get("ab") and tuple(a["ab"]) == kennung:
+            return a.get("schluessel")
+    for a in anrufe:
+        if a.get("art") != "ab" or not zeit_n:
+            continue
+        z = zeit(a.get("zeit"))
+        if z and abs((z - zeit_n).total_seconds()) <= 180 and (
+                gleiche_nummer(a.get("norm"), nachricht.get("norm")) or not (a.get("norm") or nachricht.get("norm"))):
+            return a.get("schluessel")
+    return None
+
+
+_ALAW: list[int] = []
+_ULAW: list[int] = []
+
+
+def _tabellen() -> None:
+    if _ALAW:
+        return
+    for b in range(256):
+        a = b ^ 0x55
+        t = (a & 0x0F) << 4
+        seg = (a & 0x70) >> 4
+        if seg == 0:
+            t += 8
+        elif seg == 1:
+            t += 0x108
+        else:
+            t = (t + 0x108) << (seg - 1)
+        _ALAW.append(t if a & 0x80 else -t)
+        u = ~b & 0xFF
+        t = ((u & 0x0F) << 3) + 0x84
+        t <<= (u & 0x70) >> 4
+        _ULAW.append(0x84 - t if u & 0x80 else t - 0x84)
+
+
+def _wav(pcm: bytes, rate: int, kanaele: int = 1) -> bytes:
+    import struct  # noqa: PLC0415
+
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack(
+        "<IHHIIHH", 16, 1, kanaele, rate, rate * kanaele * 2, kanaele * 2, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm)
+
+
+def wav_fuer_browser(daten: bytes) -> tuple[bytes, str]:
+    """Aufnahme so umwandeln, dass jeder Browser sie abspielt: A-law/µ-law (G.711) → 16-Bit-PCM-WAV.
+    Gibt (WAV, Beschreibung) zurück. Ohne WAV-Kopf: als A-law mit 8 kHz gelesen."""
+    import array  # noqa: PLC0415
+    import struct  # noqa: PLC0415
+
+    _tabellen()
+
+    def g711(roh: bytes, tabelle: list[int]) -> bytes:
+        return array.array("h", (tabelle[b] for b in roh)).tobytes()
+
+    if daten[:4] == b"RIFF" and daten[8:12] == b"WAVE":
+        pos = 12
+        fmt = None
+        while pos + 8 <= len(daten):
+            kennung, groesse = daten[pos:pos + 4], struct.unpack("<I", daten[pos + 4:pos + 8])[0]
+            inhalt = daten[pos + 8:pos + 8 + groesse]
+            if kennung == b"fmt " and len(inhalt) >= 16:
+                fmt = struct.unpack("<HHIIHH", inhalt[:16])
+            elif kennung == b"data" and fmt:
+                art, kanaele, rate, _, _, bits = fmt
+                if art == 6:
+                    return _wav(g711(inhalt, _ALAW), rate, kanaele), f"A-law {rate} Hz → PCM"
+                if art == 7:
+                    return _wav(g711(inhalt, _ULAW), rate, kanaele), f"µ-law {rate} Hz → PCM"
+                return daten, f"WAV Format {art}, {bits} Bit, {rate} Hz"
+            pos += 8 + groesse + (groesse & 1)
+        return daten, "WAV (unbekannt)"
+    return _wav(g711(daten, _ALAW), 8000), "ohne Kopf → als A-law 8 kHz gelesen"
 
 
 # ---------------------------------------------------------------- Zuordnung

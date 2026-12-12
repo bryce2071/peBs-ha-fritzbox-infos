@@ -21,6 +21,8 @@ _LOGGER = logging.getLogger(__name__)
 
 ONTEL = "X_AVM-DE_OnTel1"
 VOIP = "X_VoIP1"
+TAM = "X_AVM-DE_TAM1"
+GERAET = "DeviceConfig1"
 
 
 class FritzFehler(Exception):
@@ -52,6 +54,7 @@ class FritzZugang:
         self.timeout = timeout
         self._fc: Any = None
         self._sperre = threading.Lock()
+        self._listen_url = ""
 
     def gleich(self, host: str, port: int | None, benutzer: str, kennwort: str, ssl: bool) -> bool:
         return (host, port, benutzer, kennwort, ssl) == (self.host, self.port, self.benutzer, self.kennwort, self.ssl)
@@ -124,6 +127,60 @@ class FritzZugang:
 
     def waehlen(self, nummer: str) -> None:
         self._aktion(VOIP, "X_AVM-DE_DialNumber", {"NewX_AVM-DE_PhoneNumber": nummer})
+
+    # ---------------------------------------------------------------- Anrufbeantworter
+
+    def ab_liste(self) -> str:
+        return str(self._aktion(TAM, "GetList").get("NewTAMList") or "")
+
+    def ab_nachrichten(self, tam: int) -> str:
+        url = self._aktion(TAM, "GetMessageList", {"NewIndex": int(tam)}).get("NewURL")
+        if not url:
+            raise FritzFehler("Die FRITZ!Box liefert keine Nachrichtenliste.")
+        self._listen_url = str(url)
+        return self._holen(str(url))
+
+    def _sid(self) -> str:
+        try:
+            sid = str(self._aktion(GERAET, "X_AVM-DE_CreateUrlSID").get("NewX_AVM-DE_UrlSID") or "")
+        except FritzFehler:
+            sid = ""
+        if not sid and getattr(self, "_listen_url", ""):
+            from urllib.parse import parse_qs, urlparse  # noqa: PLC0415
+
+            wert = (parse_qs(urlparse(self._listen_url).query).get("sid") or [""])[0]
+            sid = f"sid={wert}" if wert else ""
+        if not sid:
+            raise FritzFehler("Keine Sitzung für das Herunterladen der Aufnahme.")
+        return sid if sid.startswith("sid=") else f"sid={sid}"
+
+    def ab_datei(self, pfad: str) -> bytes:
+        """Aufnahme einer Nachricht laden (Pfad aus der Nachrichtenliste)."""
+        if not pfad.startswith("/download.lua"):
+            raise FritzFehler("Unbekannter Pfad der Aufnahme.")
+        sid = self._sid()
+        art = "https" if self.ssl else "http"
+        port = self.port or (49443 if self.ssl else 49000)
+        url = f"{art}://{self.host}:{port}{pfad}&{sid}"
+        with self._sperre:
+            try:
+                fc = self._verbindung()
+                antwort = fc.session.get(url, timeout=self.timeout, verify=False)
+                antwort.raise_for_status()
+                daten = antwort.content
+            except Exception as err:  # noqa: BLE001
+                self._fc = None
+                raise FritzFehler(_fehlertext(err)) from err
+        if not daten or daten[:15].lower().startswith((b"<!doctype", b"<html", b"<?xml")):
+            raise FritzFehler("Die FRITZ!Box hat keine Aufnahme geliefert (Sitzung abgelaufen oder Nachricht gelöscht).")
+        return daten
+
+    def ab_loeschen(self, tam: int, nachricht: int) -> None:
+        self._aktion(TAM, "DeleteMessage", {"NewIndex": int(tam), "NewMessageIndex": int(nachricht)})
+
+    def ab_markieren(self, tam: int, nachricht: int, gelesen: bool = True) -> None:
+        self._aktion(TAM, "MarkMessage", {"NewIndex": int(tam), "NewMessageIndex": int(nachricht),
+                                          "NewMarkedAsRead": 1 if gelesen else 0})
 
 
 class Anrufmonitor:

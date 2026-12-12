@@ -13,9 +13,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from aiohttp import web
 import voluptuous as vol
 from homeassistant.components import frontend, websocket_api
-from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
@@ -25,6 +26,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    AB_URL,
+    DIENST_AB,
     DIENST_AKTUALISIEREN,
     DIENST_ASSISTENT_ENTSCHEIDEN,
     DIENST_ASSISTENT_OFFEN,
@@ -51,7 +54,7 @@ from .kern import FritzKern
 PLATFORMS = [Platform.SENSOR, Platform.TODO]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 DIENSTE = (DIENST_AKTUALISIEREN, DIENST_DATEN, DIENST_EINSTELLUNGEN, DIENST_RUECKRUF, DIENST_REGEL, DIENST_TEST,
-           DIENST_WAEHLEN, DIENST_ASSISTENT_OFFEN, DIENST_ASSISTENT_ENTSCHEIDEN)
+           DIENST_WAEHLEN, DIENST_ASSISTENT_OFFEN, DIENST_ASSISTENT_ENTSCHEIDEN, DIENST_AB)
 # Geprüft wird im Kern selbst (Einstellungen sind ein verschachteltes Objekt).
 _DIENST_SCHEMA = vol.Schema({}, extra=vol.ALLOW_EXTRA)
 
@@ -85,7 +88,30 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)
+    hass.http.register_view(AbAufnahme(hass))
     return True
+
+
+class AbAufnahme(HomeAssistantView):
+    """Aufnahme einer Nachricht des Anrufbeantworters als WAV – mit Anmeldung oder signierter Adresse
+    (auth/sign_path), damit ein <audio>-Element sie abspielen kann."""
+
+    url = AB_URL + "/{tam}/{nachricht}"
+    name = "api:pebs_fritzbox:ab"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, tam: str, nachricht: str) -> web.StreamResponse:
+        kern = _geladen(self.hass)
+        if kern is None or not tam.isdigit() or not nachricht.isdigit():
+            return web.Response(status=404, text="Nicht gefunden")
+        try:
+            daten = await kern.async_ab_audio(int(tam), int(nachricht))
+        except Exception as err:  # noqa: BLE001 – Fehler der Box als Text zurück
+            return web.Response(status=502, text=str(err)[:300])
+        return web.Response(body=daten, content_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_DATEN})

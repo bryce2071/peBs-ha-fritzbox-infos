@@ -96,56 +96,73 @@ const pruefen = (tab, worte) => {
   return text;
 };
 const offen = ansicht.offen;
-pruefen("rueckrufe", ["Max Muster", "0170 1110001", "Anrufbeantworter", "Nachricht auf dem AB", "0152 9998877", "Anna", "Bert", "Anrufen", "In 2 Std.", "Erledigt in den letzten 14 Tagen", "Wer bekommt die Meldung?", "Kopieren"]);
-// Mehr aufklappen und „Nie mehr melden“ fragen
-karte._mehr.add(offen[0].id);
-karte._frage = offen[0].id;
-pruefen("rueckrufe", ["Wer ruft zurück?", "immer an Anna", "Über die FRITZ!Box wählen", "Kein Rückruf nötig", "künftig nie mehr melden?"]);
-// Filter je Person
-karte._person = "anna";
-pruefen("rueckrufe", ["Anna ("]);
-karte._person = "alle";
-pruefen("anrufe", ["Heute", "Verpasst", "Ausgehend", "Oma", "→ Anna &amp; Bert", "Rückruf offen", "wird nicht gemeldet", "Was steht in der Anrufliste?"]);
-karte._auf.add(ansicht.anrufe[0].schluessel);
-pruefen("anrufe", ["Diese Nummer", "nie melden", "Meldung an"]);
+assert.ok(offen.length >= 1, "Beispiel ohne offene Rückrufe");
+const abAnruf = ansicht.anrufe.find((x) => x.ab_nachricht);
+assert.ok(abAnruf, "Beispiel ohne Anruf mit Nachricht");
+pruefen("anrufe", ["Heute", "Verpasst", "Ausgehend", "Oma", "→ Anna &amp; Bert", "Rückruf offen", "wird nicht gemeldet", "neue Nachricht", "Was steht in der Anrufliste?", "Wer bekommt die Meldung?", "Persönlichen Assistenten"]);
+karte._auf.add(abAnruf.schluessel);
+pruefen("anrufe", ["Diese Nummer", "nie melden", "Meldung an", "Nachricht anhören", "Rückruf im Assistenten"]);
 karte._art = "ausgehend";
 const nurAus = karte._anrufListe();
 assert.ok(nurAus.includes("Oma") && !nurAus.includes("Max Muster"), "Filter Ausgehend");
 karte._art = "alle";
 karte._suche = "max";
-assert.ok(karte._anrufListe().includes("Max Muster") && !karte._anrufListe().includes("Oma"), "Suche Name");
+assert.ok(karte._anrufListe().includes("Max Muster") && !karte._anrufListe().includes(">Oma<"), "Suche Name");
 karte._suche = "9998";
 assert.ok(karte._anrufListe().includes("0152 9998877"), "Suche Nummer");
 karte._suche = "";
-pruefen("einstellungen", ["Wer bekommt Meldungen?", "AnnasHandy", "★", "WhatsApp", "E-Mail", "Eigene Rufnummern", "Arbeit B", "Mobilteil Anna", "Festgelegte Nummern", "nie melden", "Erinnern nach", "Ruhezeit", "Anrufmonitor", "anna@example.org", "Zuletzt gesendet", "Speichern", "#96*5*"]);
-// Einstellungen bearbeiten: Zuordnung umschalten, Person hinzufügen, speichern
+// Anrufbeantworter
+pruefen("ab", ["Anrufbeantworter 1: an", "Max Muster", "neu", "Anhören", "Als gehört markieren", "Als neu markieren", "Löschen", "Alle abgehörten löschen (1)", "So funktioniert der Anrufbeantworter hier", "Rückruf offen"]);
+karte._spieler = { tam: 0, index: 3, wer: "Max Muster (0170 1110001)", zeit: abAnruf.zeit, url: "/api/pebs_fritzbox/ab/0/3?authSig=x", fehler: "" };
+pruefen("ab", ["<audio", "authSig=x", "In der FRITZ!Box löschen", "Läuft oben"]);
+karte._abFrage = "0-3";
+pruefen("ab", ["Nachricht in der FRITZ!Box löschen?"]);
+karte._spieler = { tam: 0, index: 3, wer: "Max", zeit: "", url: "", fehler: "" };
+pruefen("ab", ["Aufnahme wird von der FRITZ!Box geholt"]);
+karte._spieler = null;
+karte._abFrage = "alle";
+pruefen("ab", ["abgehörte Nachricht in der FRITZ!Box löschen?"]);
+karte._abFrage = null;
+pruefen("einstellungen", ["Wer bekommt Meldungen?", "AnnasHandy", "★", "WhatsApp", "E-Mail", "Eigene Rufnummern", "Arbeit B", "Mobilteil Anna", "Festgelegte Nummern", "nie melden", "Erinnern nach", "Ruhezeit", "Anrufmonitor", "anna@example.org", "Zuletzt gesendet", "Speichern", "#96*5*", "Rückrufe im peBs Assistent eintragen"]);
+// Einstellungen bearbeiten
 karte._setzeEnt("ruhe_von", "21:30");
 assert.ok(karte._geaendert, "Änderung gemerkt");
 assert.ok(karte._tabsHtml().includes("•"), "Punkt am Reiter");
-const e = karte._ent();
-assert.equal(e.ruhe_von, "21:30");
-karte._neuePerson = "__frei";
+assert.equal(karte._ent().ruhe_von, "21:30");
 const daten = karte._speicherDaten();
 assert.equal(daten.personen.length, 2);
 assert.equal(daten.ruhe_von, "21:30");
 assert.ok(!("personen_ha" in daten));
 pruefen("einstellungen", ["Nicht gespeicherte Änderungen", "Verwerfen", "erst speichern"]);
-// Kopf, Klingeln, Tabs
+// Kopf: Rückrufe springen in den Assistenten; Reiter mit Zahl neuer Nachrichten
 const kopf = karte._kopf();
-assert.ok(kopf.includes("Rückrufe offen") && kopf.includes("FRITZ!Box Beispiel") && kopf.includes("data-pebs-ak"), "Kopf");
+assert.ok(kopf.includes("Rückrufe offen") || kopf.includes("Rückruf offen"), "Rückrufe im Kopf");
+assert.ok(kopf.includes('data-aktion="assistent"') && kopf.includes("neue Nachricht") && kopf.includes("FRITZ!Box Beispiel") && kopf.includes("data-pebs-ak"), "Kopf");
 assert.ok(karte._klingeltHtml().includes("Es klingelt") && karte._klingeltHtml().includes("Max Muster"), "Klingeln");
-assert.ok(karte._tabsHtml().includes(`<span class="zahl warn">${offen.length}</span>`), "Zahl am Reiter");
+assert.ok(karte._tabsHtml().includes(`<span class="zahl warn" title="neue Nachrichten">${ansicht.ab.neu}</span>`), "Zahl am Reiter Anrufbeantworter");
+assert.ok(!karte._tabsHtml().includes("Rückrufe"), "kein Reiter Rückrufe mehr");
+let sprung = null;
+welt.window.pebsAssistent = { oeffnen: async (h, auftrag) => { sprung = auftrag; return true; } };
+assert.equal(await karte._zumAssistenten(), true);
+assert.equal(sprung.ansicht, "entscheiden");
+assert.equal(sprung.ziel, "pebs_fritzbox");
+assert.equal(sprung.gruppe, "rueckrufe");
+const alt = new Karte();
+alt.setConfig({ tab: "rueckrufe" });
+assert.equal(alt._tab, "anrufe", "alte Einstellung tab: rueckrufe");
 // Ohne Daten und mit Fehler
 const leer = new Karte();
 leer.setConfig({ tab: "anrufe" });
 leer._hass = hass; leer._uhr = karte._uhr;
-leer._d = { ...ansicht, offen: [], erledigt: [], anrufe: [], regeln: [], protokoll: [], eigene_nummern: [], telefonbuecher: [], geraete: [], klingelt: null, einstellungen: { ...ansicht.einstellungen, personen: [] }, status: { fritz: { fehler: "FRITZ!Box nicht erreichbar" }, monitor: { an: true, verbunden: false, fehler: "Anrufmonitor der FRITZ!Box ist aus" } } };
-for (const [tab] of [["rueckrufe"], ["anrufe"], ["einstellungen"]]) {
+leer._d = { ...ansicht, offen: [], erledigt: [], anrufe: [], regeln: [], protokoll: [], eigene_nummern: [], telefonbuecher: [], geraete: [], klingelt: null, ab: { tams: [], nachrichten: [], neu: 0, fehler: "Nachrichtenliste nicht lesbar" }, einstellungen: { ...ansicht.einstellungen, personen: [] }, status: { fritz: { fehler: "FRITZ!Box nicht erreichbar" }, monitor: { an: true, verbunden: false, fehler: "Anrufmonitor der FRITZ!Box ist aus" } }, zaehler: { offen: 0, heute: 0, verpasst_heute: 0 } };
+for (const tab of ["anrufe", "ab", "einstellungen"]) {
   leer._tab = tab;
   const t = html(leer._inhalt());
   assert.ok(!t.includes("undefined"), `leer ${tab}`);
 }
-leer._tab = "rueckrufe";
+leer._tab = "anrufe";
 assert.ok(html(leer._inhalt()).includes("Noch niemand bekommt Meldungen") && html(leer._inhalt()).includes("Die FRITZ!Box antwortet nicht"));
-assert.ok(leer._kopf().includes("Anrufmonitor aus") && !leer._kopf().includes("undefined"));
+leer._tab = "ab";
+assert.ok(html(leer._inhalt()).includes("Keine Nachrichten") && html(leer._inhalt()).includes("Nachrichtenliste nicht lesbar"));
+assert.ok(leer._kopf().includes("Anrufmonitor aus") && !leer._kopf().includes("undefined") && !leer._kopf().includes('data-aktion="assistent"'));
 console.log("Karte: alle Reiter ok");

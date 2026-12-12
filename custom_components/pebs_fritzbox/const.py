@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_fritzbox"
 NAME = "peBs FRITZ!Box-Infos"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
 SPEICHER_SCHLUESSEL = "pebs_fritzbox.daten"
 SPEICHER_VERSION = 1
@@ -32,6 +32,7 @@ DIENST_TEST = "test"
 DIENST_WAEHLEN = "waehlen"
 DIENST_ASSISTENT_OFFEN = "assistent_offen"
 DIENST_ASSISTENT_ENTSCHEIDEN = "assistent_entscheiden"
+DIENST_AB = "anrufbeantworter"
 NUR_ANTWORT = {DIENST_DATEN, DIENST_ASSISTENT_OFFEN}
 NUR_ADMIN = {DIENST_EINSTELLUNGEN, DIENST_TEST}
 
@@ -50,3 +51,5 @@ MONITOR_NEUVERSUCH = 300
 ANRUFLISTE_ANZAHL = 60
 ANRUFLISTE_NACH_PAUSE = 150  # nach einer Pause (Neustart nach Stunden) mehr Einträge holen
 SPAETER_STUNDEN = 2  # „Später erinnern“
+AB_ABSTAND = 10 * 60  # Nachrichtenliste der Anrufbeantworter (sonst nach jedem Anruf beim AB)
+AB_URL = "/api/pebs_fritzbox/ab"  # Aufnahme: /api/pebs_fritzbox/ab/<tam>/<nachricht> (mit Anmeldung bzw. signiert)

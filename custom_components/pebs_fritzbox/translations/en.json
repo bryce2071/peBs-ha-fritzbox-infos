@@ -47,6 +47,15 @@
         "whatsapp": "WhatsApp",
         "mail": "E-mail"
       }
+    },
+    "ab_aktion": {
+      "options": {
+        "aktualisieren": "Re-read",
+        "loeschen": "Delete",
+        "gelesen": "Mark as heard",
+        "ungelesen": "Mark as new",
+        "abgehoerte_loeschen": "Delete all heard ones"
+      }
     }
   },
   "services": {
@@ -259,6 +268,24 @@
         "trotzdem": {
           "name": "Anyway",
           "description": "Not used."
+        }
+      }
+    },
+    "anrufbeantworter": {
+      "name": "Answering machine",
+      "description": "Re-read the answering machine messages, delete a message on the FRITZ!Box, mark it as heard or new, or delete all heard ones.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "What should happen?"
+        },
+        "tam": {
+          "name": "Answering machine",
+          "description": "Number of the answering machine (0 = first)."
+        },
+        "index": {
+          "name": "Message",
+          "description": "ID of the message."
         }
       }
     }

@@ -1,21 +1,23 @@
 /* peBs FRITZ!Box-Infos – Karte
  * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-fritzbox-karte
- * Reiter: Rückrufe (offene Rückrufe mit Anrufen, Erledigt, Später, Zuordnen, Mache ich, Notiz, über die FRITZ!Box
- * wählen; darunter die erledigten), Anrufliste (alle Anrufe der letzten 14 Tage mit Filter und Suche, je Anruf wer die
- * Meldung bekommt und warum, Regeln für eine Nummer), Einstellungen (Personen mit App, WhatsApp, E-Mail und peBs
- * Assistent, Zuordnung über eigene Nummern, Telefonbücher und Telefone, was gemeldet wird, Erinnerung, Ruhezeit,
- * Verbindung, zuletzt gesendete Meldungen). Oben: „Es klingelt“ (Anrufmonitor) und der Stand der FRITZ!Box.
+ * Reiter: Anrufliste (alle Anrufe der letzten 14 Tage mit Filter und Suche, je Anruf wer die Meldung bekommt und warum,
+ * Regeln für eine Nummer, Nachricht abspielen), Anrufbeantworter (Nachrichten der FRITZ!Box abspielen, als gehört bzw.
+ * neu markieren, in der FRITZ!Box löschen), Einstellungen (Personen mit App, WhatsApp, E-Mail und peBs Assistent,
+ * Zuordnung über eigene Nummern, Telefonbücher und Telefone, was gemeldet wird, Erinnerung, Ruhezeit, Verbindung,
+ * zuletzt gesendete Meldungen). Offene Rückrufe stehen im peBs Assistent unter „Zu entscheiden“ – oben springt ein
+ * Knopf dorthin (window.pebsAssistent.oeffnen). Oben auch „Es klingelt“ (Anrufmonitor) und der Stand der FRITZ!Box.
  * Daten über den Websocket-Befehl pebs_fritzbox/daten, Änderungen über pebs_fritzbox/abonnieren, Aktionen über die
- * Dienste aktualisieren, rueckruf, regel, einstellungen, test und waehlen. Jeder Reiter hat unten zugeklappte
+ * Dienste aktualisieren, regel, einstellungen, test, waehlen und anrufbeantworter; Aufnahmen über
+ * /api/pebs_fritzbox/ab/<tam>/<nachricht> (signiert mit auth/sign_path). Jeder Reiter hat unten zugeklappte
  * Erklärungen.
- * Optionen: tab (rueckrufe | anrufe | einstellungen), titel.
+ * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.0.1";
+const VERSION = "1.1.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
-  ["rueckrufe", "Rückrufe", "mdi:phone-missed"],
   ["anrufe", "Anrufliste", "mdi:phone-log"],
+  ["ab", "Anrufbeantworter", "mdi:voicemail"],
   ["einstellungen", "Einstellungen", "mdi:cog-outline"],
 ];
 const ART = {
@@ -1881,17 +1883,15 @@ class PebsFritzKarte extends HTMLElement {
     this._mk = new PebsMarkieren(this.shadowRoot);
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
     PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
-    this._tab = "rueckrufe";
+    this._tab = "anrufe";
     this._d = null;
     this._fehler = null;
-    this._person = "alle";
     this._art = "alle";
     this._suche = "";
     this._anzahl = 80;
     this._auf = new Set(); // aufgeklappte Anrufe
-    this._mehr = new Set(); // Rückrufe mit „Mehr“
-    this._notiz = {};
-    this._frage = null; // „Nummer nie mehr melden?“
+    this._spieler = null; // {tam, index, wer, zeit, url, fehler}
+    this._abFrage = null; // „In der FRITZ!Box löschen?“ (Schlüssel oder "alle")
     this._entwurf = null; // Einstellungen in Arbeit
     this._geaendert = false;
     this._neuePerson = "";
@@ -1912,6 +1912,7 @@ class PebsFritzKarte extends HTMLElement {
   setConfig(config) {
     this._config = config || {};
     if (this._config.tab && TABS.some((t) => t[0] === this._config.tab)) this._tab = this._config.tab;
+    if (this._config.tab === "rueckrufe") this._tab = "anrufe"; // Rückrufe stehen jetzt im peBs Assistent
   }
 
   getCardSize() { return 10; }
@@ -1984,6 +1985,7 @@ class PebsFritzKarte extends HTMLElement {
       this._teile = { __kennung: kennung, kopf: this._teile.kopf, klingelt: this._teile.klingelt, tabs: this._teile.tabs };
     }
     for (const [id, html] of teile) this._setzen(inhalt.querySelector(`[data-teil="${id}"]`), `t:${id}`, html);
+    this._spielerBinden();
   }
 
   /* Bereich nur neu setzen, wenn sich sein HTML geändert hat und niemand gerade darin tippt */
@@ -2011,10 +2013,12 @@ class PebsFritzKarte extends HTMLElement {
     const f = s.fritz || {};
     const z = d.zaehler || {};
     const teile = [];
-    if (d.offen) teile.push(z.offen ? `<b>${z.offen} ${z.offen === 1 ? "Rückruf" : "Rückrufe"} offen</b>` : "Kein Rückruf offen");
+    if (d.offen && !z.offen) teile.push("Kein Rückruf offen");
     if (z.heute !== undefined) teile.push(`${z.heute} ${z.heute === 1 ? "Anruf" : "Anrufe"} heute`);
+    if (d.ab?.neu) teile.push(`<b>${d.ab.neu} ${d.ab.neu === 1 ? "neue Nachricht" : "neue Nachrichten"}</b> auf dem AB`);
     if (s.letzter_abruf) teile.push(`abgefragt ${esc(this._uhr.vor(s.letzter_abruf))}`);
     const chips = [];
+    if (z.offen) chips.push(`<button type="button" class="knopf klein rueckruf-knopf" data-aktion="assistent" title="Rückrufe im peBs Assistent unter „Zu entscheiden“ – erledigen, übernehmen, später"><ha-icon icon="mdi:phone-missed"></ha-icon><span>${z.offen} ${z.offen === 1 ? "Rückruf" : "Rückrufe"} offen</span><ha-icon icon="mdi:arrow-right"></ha-icon></button>`);
     if (d.status) {
       chips.push(f.fehler ? `<span class="status fehler" title="${esc(f.fehler)}"><ha-icon icon="mdi:router-wireless-off"></ha-icon>FRITZ!Box: Fehler</span>`
         : `<span class="status gut" title="${esc([f.modell, f.host].filter(Boolean).join(" · "))}"><ha-icon icon="mdi:router-wireless"></ha-icon>${esc(f.modell || "FRITZ!Box")}</span>`);
@@ -2037,14 +2041,15 @@ class PebsFritzKarte extends HTMLElement {
 
   _tabsHtml() {
     const z = this._d?.zaehler || {};
-    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${id === "rueckrufe" && z.offen ? ` <span class="zahl warn">${z.offen}</span>` : ""}${id === "einstellungen" && this._geaendert ? ` <span class="zahl">•</span>` : ""}</button>`).join("");
+    const neu = this._d?.ab?.neu || 0;
+    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${id === "ab" && neu ? ` <span class="zahl warn" title="neue Nachrichten">${neu}</span>` : ""}${id === "einstellungen" && this._geaendert ? ` <span class="zahl">•</span>` : ""}</button>`).join("");
   }
 
   _inhalt() {
     switch (this._tab) {
-      case "anrufe": return this._tabAnrufe();
+      case "ab": return this._tabAb();
       case "einstellungen": return this._tabEinstellungen();
-      default: return this._tabRueckrufe();
+      default: return this._tabAnrufe();
     }
   }
 
@@ -2062,8 +2067,6 @@ class PebsFritzKarte extends HTMLElement {
     return (ids || []).map((pid) => `<span class="chip person ${klasse}"><ha-icon icon="mdi:account"></ha-icon>${esc(this._name(pid))}</span>`).join("");
   }
 
-  // ------------------------------------------------------------ Reiter Rückrufe
-
   _hinweise() {
     const d = this._d;
     const s = d.status || {};
@@ -2074,122 +2077,86 @@ class PebsFritzKarte extends HTMLElement {
     return aus.join("");
   }
 
-  _tabRueckrufe() {
-    const d = this._d;
-    const offen = d.offen || [];
-    const personen = this._personen();
-    if (this._person !== "alle" && !personen.some((p) => p.id === this._person)) this._person = "alle";
-    const liste = this._person === "alle" ? offen : offen.filter((r) => (r.fuer || []).includes(this._person));
-    const filter = personen.length > 1 ? `<div class="pchips"><button type="button" class="pchip${this._person === "alle" ? " an" : ""}" data-aktion="person-filter" data-wert="alle">Alle (${offen.length})</button>${personen.map((p) => `<button type="button" class="pchip${this._person === p.id ? " an" : ""}" data-aktion="person-filter" data-wert="${esc(p.id)}">${esc(p.name)} (${offen.filter((r) => (r.fuer || []).includes(p.id)).length})</button>`).join("")}</div>` : "";
-    const teile = [["hinweise", this._hinweise()], ["filter", filter],
-      ["liste", liste.length ? `<div class="liste">${liste.map((r) => this._rueckrufHtml(r)).join("")}</div>` : this._leer("mdi:phone-check", offen.length ? "Für diese Person ist nichts offen." : "Kein Rückruf offen – alles erledigt.")]];
-    const erledigt = d.erledigt || [];
-    if (erledigt.length) {
-      const id = "erledigt";
-      teile.push(["erledigt", `<details class="abschnitt" data-erkl="${id}"${this._erklAuf.has(id) ? " open" : ""}><summary><ha-icon icon="mdi:history"></ha-icon><span>Erledigt in den letzten 14 Tagen (${erledigt.length})</span></summary><div class="liste">${erledigt.map((r) => this._erledigtHtml(r)).join("")}</div></details>`]);
-    }
-    teile.push(["erkl", this._erklRueckrufe()]);
-    return teile;
-  }
-
-  _meldeStand(r) {
-    const e = this._d?.einstellungen || {};
-    const zeilen = [];
-    if (r.still_uebernommen) zeilen.push(`<span>Beim ersten Abruf bzw. nach einer Pause übernommen – ohne Meldung.</span>`);
-    if (r.melden_ab) zeilen.push(`<span class="orange"><ha-icon icon="mdi:weather-night"></ha-icon>Meldung kommt ${esc(this._uhr.wann(r.melden_ab))} Uhr (Ruhezeit).</span>`);
-    const kanaele = r.kanaele || {};
-    const wege = Object.entries(kanaele).map(([pid, k]) => {
-      const t = Object.entries(k || {}).map(([kanal, w]) => {
-        const [name] = KANAL[kanal] || [kanal];
-        return w === "ok" ? `<span class="gruen">${esc(name)} ✓</span>` : `<span class="rot" title="${esc(w)}">${esc(name)} ✗</span>`;
-      }).join(", ");
-      return `${esc(this._name(pid))} (${t})`;
-    });
-    if (r.gemeldet && wege.length) zeilen.push(`<span><ha-icon icon="mdi:send-check-outline"></ha-icon>Gemeldet ${esc(this._uhr.wann(r.gemeldet))}: ${wege.join(" · ")}</span>`);
-    const fehler = Object.values(kanaele).flatMap((k) => Object.values(k || {})).filter((w) => w !== "ok");
-    if (fehler.length) zeilen.push(`<span class="rot klein">${esc(fehler[0])}</span>`);
-    if (r.spaeter_bis) zeilen.push(`<span class="akzent"><ha-icon icon="mdi:alarm-snooze"></ha-icon>Erinnerung ${esc(this._uhr.wann(r.spaeter_bis))} Uhr.</span>`);
-    else if (r.gemeldet && !r.still_uebernommen && Number(e.erinnern_nach_min) > 0 && Number(r.erinnert || 0) < Number(e.erinnern_max || 0)) {
-      const um = new Date(new Date(r.gemeldet).getTime() + Number(e.erinnern_nach_min) * 60000).toISOString();
-      zeilen.push(`<span><ha-icon icon="mdi:alarm"></ha-icon>Erinnerung ${esc(this._uhr.wann(um))} Uhr, falls noch offen.</span>`);
-    }
-    return zeilen.length ? `<div class="stand-zeilen">${zeilen.join("")}</div>` : "";
-  }
-
-  _rueckrufHtml(r) {
-    const [artText, icon, farbe] = ART[r.art] || ["Anruf", "mdi:phone", "grau"];
-    const wer = r.name || r.anzeige || "Nummer unterdrückt";
-    const mehr = this._mehr.has(r.id);
-    const unter = [artText, `${this._uhr.wann(r.letzte)} Uhr`];
-    if (r.eigene_anzeige) unter.push(`auf ${r.eigene_anzeige}`);
-    if (r.nachricht) unter.push("Nachricht auf dem AB");
-    const versuche = (r.versuche || []).length ? `<div class="klein orange"><ha-icon icon="mdi:phone-outgoing"></ha-icon>${r.versuche.length === 1 ? "Ein Rückrufversuch" : `${r.versuche.length} Rückrufversuche`} ohne Gespräch: ${r.versuche.map((v) => `${esc(this._uhr.wann(v.zeit))}${v.geraet ? ` (${esc(v.geraet)})` : ""}`).join(", ")}</div>` : "";
-    const notiz = r.notiz ? `<div class="notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon>${esc(r.notiz)}</div>` : "";
-    const text = PebsWeitergeben.text(`${artText}: ${r.wer}`, `${this._uhr.wann(r.letzte)} Uhr${r.anzahl > 1 ? ` (${r.anzahl} Anrufe)` : ""}`, r.eigene_anzeige ? `angerufen auf ${r.eigene_anzeige}` : "", (r.fuer_namen || []).length ? `für ${namen(r.fuer_namen)}` : "", r.notiz ? `Notiz: ${r.notiz}` : "");
-    return `<div class="rr f-${farbe}" data-id="${esc(r.id)}">
-      <div class="rr-kopf"><ha-icon class="rr-icon" icon="${icon}"></ha-icon><div class="rr-text">
-        <div class="rr-wer"><b>${esc(wer)}</b>${r.name && r.anzeige ? ` <span class="nummer">${esc(r.anzeige)}</span>` : ""}${r.nummer_art ? ` <span class="chip">${esc(r.nummer_art)}</span>` : ""}${r.anzahl > 1 ? ` <span class="chip warnung">${r.anzahl}×</span>` : ""}</div>
-        <div class="rr-unter">${esc(unter.join(" · "))}</div>
-        <div class="rr-fuer">für ${this._personChips(r.fuer)} <small title="${esc(r.quelle_text || "")}">${esc(r.grund || "")}</small></div>
-        ${this._meldeStand(r)}${versuche}${notiz}
-      </div></div>
-      <div class="knoepfe">
-        ${r.tel ? `<a class="knopf klein" href="${esc(r.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a>` : ""}
-        <button type="button" class="knopf klein ${r.tel ? "flach" : ""}" data-aktion="rr" data-was="erledigt" data-id="${esc(r.id)}"><ha-icon icon="mdi:phone-check"></ha-icon><span>Erledigt</span></button>
-        <button type="button" class="knopf klein flach" data-aktion="rr" data-was="spaeter" data-id="${esc(r.id)}" title="Meldung weg, in 2 Stunden noch einmal erinnern"><ha-icon icon="mdi:alarm-snooze"></ha-icon><span>In 2 Std.</span></button>
-        <button type="button" class="knopf klein flach" data-aktion="mehr" data-id="${esc(r.id)}"><ha-icon icon="${mehr ? "mdi:chevron-up" : "mdi:dots-horizontal"}"></ha-icon><span>${mehr ? "Weniger" : "Mehr"}</span></button>
-      </div>
-      ${mehr ? this._mehrHtml(r) : ""}
-      ${PebsWeitergeben.knoepfe(this, { id: `fritz-rr-${r.id}`, titel: `Rückruf: ${r.wer}`, text, quelle: HERKUNFT, aufgabe: `Zurückrufen: ${r.wer}`, geplant: this._uhr.tag(new Date().toISOString()) }, { kompakt: true })}
-    </div>`;
-  }
-
-  _mehrHtml(r) {
-    const personen = this._personen();
-    const id = esc(r.id);
-    const zuordnen = personen.length > 1 ? `<div class="mehr-zeile"><span class="mehr-titel">Wer ruft zurück?</span>${personen.map((p) => `<button type="button" class="knopf klein ${r.fuer?.length === 1 && r.fuer[0] === p.id ? "" : "flach"}" data-aktion="rr" data-was="uebernehmen" data-person="${esc(p.id)}" data-id="${id}"><ha-icon icon="mdi:account-check-outline"></ha-icon><span>${esc(p.name)}</span></button>`).join("")}<button type="button" class="knopf klein flach" data-aktion="rr" data-was="zuordnen" data-alle="1" data-id="${id}" title="Allen Personen melden"><ha-icon icon="mdi:account-multiple-outline"></ha-icon><span>Alle</span></button></div>` : "";
-    const immer = r.anzeige && personen.length ? `<div class="mehr-zeile"><span class="mehr-titel">Diese Nummer künftig</span>${personen.map((p) => `<button type="button" class="knopf klein flach" data-aktion="rr" data-was="immer" data-person="${esc(p.id)}" data-id="${id}" title="Anrufe von ${esc(r.anzeige)} immer an ${esc(p.name)} melden"><ha-icon icon="mdi:pin-outline"></ha-icon><span>immer an ${esc(p.name)}</span></button>`).join("")}${r.regel ? `<span class="klein">Regel: ${r.regel.ignorieren ? "nie melden" : `immer an ${esc(namen(r.regel.personen_namen))}`}</span>` : ""}</div>` : "";
-    const frage = this._frage === r.id ? `<div class="frage"><b>${esc(r.wer)} künftig nie mehr melden?</b> <small>In den Einstellungen unter „Festgelegte Nummern“ wieder zu löschen.</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="rr" data-was="sperren" data-id="${id}">Nie mehr melden</button><button type="button" class="knopf klein flach" data-aktion="frage-nein">Abbrechen</button></div></div>` : "";
-    const wert = this._notiz[r.id] ?? r.notiz ?? "";
-    return `<div class="mehr">
-      ${zuordnen}${immer}
-      <div class="mehr-zeile"><span class="mehr-titel">Notiz</span><input class="feld" type="text" data-notiz="${id}" value="${esc(wert)}" placeholder="z. B. Handwerker, wegen Termin" autocomplete="off"><button type="button" class="knopf klein flach" data-aktion="notiz" data-id="${id}"><ha-icon icon="mdi:content-save-outline"></ha-icon><span>Speichern</span></button></div>
-      <div class="mehr-zeile">
-        ${r.anzeige ? `<button type="button" class="knopf klein flach" data-aktion="waehlen" data-nummer="${esc(r.norm)}" title="Die FRITZ!Box ruft dein Telefon an und wählt nach dem Abnehmen die Nummer (Wählhilfe)"><ha-icon icon="mdi:phone-dial-outline"></ha-icon><span>Über die FRITZ!Box wählen</span></button>` : ""}
-        <button type="button" class="knopf klein flach" data-aktion="rr" data-was="ignorieren" data-id="${id}"><ha-icon icon="mdi:close-circle-outline"></ha-icon><span>Kein Rückruf nötig</span></button>
-        ${r.anzeige ? `<button type="button" class="knopf klein flach" data-aktion="frage" data-id="${id}"><ha-icon icon="mdi:phone-cancel"></ha-icon><span>Nie mehr melden</span></button>` : ""}
-      </div>${frage}
-    </div>`;
-  }
-
-  _erledigtHtml(r) {
-    const [artText, icon, farbe] = ART[r.art] || ["Anruf", "mdi:phone", "grau"];
-    return `<div class="rr erledigt f-${farbe}" data-id="${esc(r.id)}"><div class="rr-kopf"><ha-icon class="rr-icon" icon="${icon}"></ha-icon><div class="rr-text">
-      <div class="rr-wer"><b>${esc(r.name || r.anzeige || "Nummer unterdrückt")}</b>${r.name && r.anzeige ? ` <span class="nummer">${esc(r.anzeige)}</span>` : ""} <span class="chip gut">${esc(r.status_text || r.status)}</span></div>
-      <div class="rr-unter">${esc(artText)} ${esc(this._uhr.wann(r.letzte))} Uhr · ${esc(r.erledigt_text || "")}${r.erledigt_durch ? ` · ${esc(r.erledigt_durch)}` : ""} · ${esc(this._uhr.wann(r.erledigt))}</div></div>
-      <button type="button" class="knopf klein flach" data-aktion="rr" data-was="wieder_oeffnen" data-id="${esc(r.id)}"><ha-icon icon="mdi:restore"></ha-icon><span>Wieder offen</span></button></div></div>`;
-  }
-
-  _erklRueckrufe() {
+  _erklAblauf() {
     return this._erkl("rr-ablauf", "Was passiert bei einem verpassten Anruf?", `<ul>
       <li>Nach dem Auflegen holt die Integration die Anrufliste der FRITZ!Box – mit eingeschaltetem Anrufmonitor nach wenigen Sekunden, sonst beim nächsten Abruf (Einstellungen → Verbindung).</li>
-      <li>Ein verpasster Anruf oder einer beim Anrufbeantworter wird ein <b>Rückruf</b> für die passende Person (siehe „Wer bekommt die Meldung?“) – per Home-Assistant-App, WhatsApp und E-Mail, je nachdem, was bei der Person eingeschaltet ist, und im peBs Assistent unter „Zu entscheiden“.</li>
+      <li>Ein verpasster Anruf oder einer beim Anrufbeantworter wird ein <b>Rückruf</b> für die passende Person (siehe „Wer bekommt die Meldung?“) – per Home-Assistant-App, WhatsApp und E-Mail, je nachdem, was bei der Person eingeschaltet ist.</li>
+      <li>Die offenen Rückrufe stehen im <b>Persönlichen Assistenten</b> unter „Zu tun“ › „Zu entscheiden“: Erledigt, Übernimmt …, In 2 Std. erinnern, kein Rückruf nötig, nie mehr melden – bei einer Nachricht auf dem AB auch „Nachricht anhören“. Der Knopf „… Rückrufe offen“ oben springt dorthin, ebenso ein Tipp auf die Handy-Meldung.</li>
       <li>Ruft dieselbe Nummer innerhalb von 30 Minuten noch einmal an, wird nur die App-Meldung still ersetzt („2 verpasste Anrufe“) – kein zweites WhatsApp und keine zweite E-Mail.</li>
-      <li>In der <b>Ruhezeit</b> kommt nichts – die Meldung folgt am Ende der Ruhezeit mit allen Anrufen.</li>
-      <li>Ist der Rückruf nach der eingestellten Zeit noch offen, kommt eine <b>Erinnerung</b> aufs Handy.</li></ul>`)
+      <li>In der <b>Ruhezeit</b> kommt nichts – die Meldung folgt am Ende der Ruhezeit mit allen Anrufen. Ist der Rückruf nach der eingestellten Zeit noch offen, kommt eine <b>Erinnerung</b> aufs Handy.</li>
+      <li><b>Von selbst erledigt</b>: Wird über die FRITZ!Box zurückgerufen und jemand geht ran, oder ruft die Nummer wieder an und jemand nimmt ab, ist der Rückruf erledigt und die Meldungen verschwinden. Wer vom Handy zurückruft, hakt selbst ab – in der App-Meldung, im Persönlichen Assistenten oder in der To-do-Liste „Rückrufe“.</li></ul>`)
       + this._erkl("rr-zuordnung", "Wer bekommt die Meldung?", `<p>Der Reihe nach – das Erste, das passt, gilt:</p><ol>
-      <li><b>Festgelegt</b>: „immer an …“ bzw. „Nie mehr melden“ für diese Nummer (unter „Mehr“ oder in der Anrufliste).</li>
+      <li><b>Festgelegt</b>: „immer an …“ bzw. „nie melden“ für diese Nummer (Anruf antippen).</li>
       <li><b>Angerufene Nummer</b>: gehört die eigene Rufnummer, auf der angerufen wurde, nur einer Person (Einstellungen → Zuordnung).</li>
       <li><b>Name</b>: enthält der Name im Telefonbuch ein Stichwort einer Person (z. B. „Arbeit Anna“, „Annas Eltern“).</li>
       <li><b>Frühere Gespräche</b>: wer mit dieser Nummer schon auf seinem Telefon (Mobilteil) gesprochen hat – dafür die Telefone den Personen zuordnen.</li>
       <li><b>Telefonbuch</b>: steht der Anrufer nur in einem Telefonbuch der FRITZ!Box, das einer Person zugeordnet ist. Steht er auch in einem gemeinsamen (ohne Person), zählt das nicht.</li>
       <li>Sonst ist es <b>nicht ableitbar</b> – dann bekommen es alle mit Haken bei „bekommt Unklares“, also meist beide.</li></ol>
       <p>Bei „an beide“ hat die App-Meldung den Knopf <b>Mache ich</b>: wer ihn tippt, übernimmt – beim anderen verschwindet die Meldung.</p>`)
-      + this._erkl("rr-knoepfe", "Knöpfe in der Handy-Meldung und hier", `<ul>
+      + this._erkl("rr-knoepfe", "Knöpfe in der Handy-Meldung", `<ul>
       <li><b>Zurückrufen</b> öffnet die Telefon-App mit der Nummer. <b>Erledigt</b> hakt ab, <b>Mache ich</b> übernimmt (bei „an beide“), <b>In 2 Std.</b> nimmt die Meldung weg und erinnert später.</li>
-      <li><b>Von selbst erledigt</b>: Wird über die FRITZ!Box zurückgerufen und jemand geht ran, oder ruft die Nummer wieder an und jemand nimmt ab, ist der Rückruf erledigt und die Meldungen verschwinden. Ein Rückrufversuch ohne Gespräch steht nur dabei. Wer vom Handy zurückruft, hakt selbst ab – hier, in der App-Meldung, in der To-do-Liste „Rückrufe“ oder im peBs Assistent.</li>
-      <li>Unter <b>Mehr</b>: wer zurückruft, „immer an …“ für diese Nummer, Notiz, <b>Über die FRITZ!Box wählen</b> (die Box klingelt dein Telefon an und wählt nach dem Abnehmen – die Wählhilfe muss in der FRITZ!Box eingeschaltet sein), kein Rückruf nötig, nie mehr melden.</li>
-      <li>Nach sieben Tagen ohne Rückruf fällt ein Eintrag von selbst aus der Liste (einstellbar).</li></ul>`);
+      <li>Ein Tipp auf die Meldung öffnet die Rückrufe im Persönlichen Assistenten.</li>
+      <li>Nach sieben Tagen ohne Rückruf fällt ein Rückruf von selbst aus der Liste (einstellbar).</li></ul>`);
+  }
+
+  /* In den peBs Assistent springen: „Zu entscheiden“, nur die Rückrufe */
+  async _zumAssistenten() {
+    const ok = await window.pebsAssistent?.oeffnen?.(this._hass, { ansicht: "entscheiden", ziel: DOMAIN, gruppe: "rueckrufe", titel: "Rückrufe (FRITZ!Box)", zurueck: location.pathname + location.search, zurueckText: "Zurück zur FRITZ!Box", herkunft: HERKUNFT });
+    if (ok) return true;
+    const link = this._d?.einstellungen?.link;
+    if (link && link.startsWith("/")) {
+      history.pushState(null, "", link);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      return true;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------ Nachricht abspielen
+
+  _spielerHtml() {
+    const s = this._spieler;
+    if (!s) return "";
+    const wer = s.wer || "Nachricht";
+    let mitte;
+    if (s.fehler) mitte = `<div class="rot klein">${esc(s.fehler)}</div>`;
+    else if (!s.url) mitte = `<div class="klein"><ha-icon icon="mdi:progress-clock"></ha-icon> Aufnahme wird von der FRITZ!Box geholt …</div>`;
+    else mitte = `<audio controls autoplay preload="auto" data-spieler="${esc(`${s.tam}-${s.index}`)}" src="${esc(s.url)}"></audio>`;
+    const frage = this._abFrage === `${s.tam}-${s.index}`;
+    return `<div class="spieler"><div class="sp-kopf"><ha-icon icon="mdi:voicemail"></ha-icon><div class="sp-text"><b>${esc(wer)}</b><small>${esc(s.zeit ? `${this._uhr.wann(s.zeit)} Uhr` : "")}</small></div>
+      <button type="button" class="knopf klein flach" data-aktion="spieler-zu" title="Schließen"><ha-icon icon="mdi:close"></ha-icon></button></div>
+      ${mitte}
+      <div class="knoepfe">${frage ? this._abFrageHtml(s.tam, s.index) : `<button type="button" class="knopf klein flach" data-aktion="ab-frage" data-key="${esc(`${s.tam}-${s.index}`)}"><ha-icon icon="mdi:delete-outline"></ha-icon><span>In der FRITZ!Box löschen</span></button>`}</div></div>`;
+  }
+
+  _abFrageHtml(tam, index) {
+    return `<div class="frage"><b>Nachricht in der FRITZ!Box löschen?</b> <small>Sie ist danach auch dort weg.</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="ab-loeschen" data-tam="${esc(tam)}" data-index="${esc(index)}"><ha-icon icon="mdi:delete-outline"></ha-icon><span>Löschen</span></button><button type="button" class="knopf klein flach" data-aktion="ab-frage-nein">Abbrechen</button></div></div>`;
+  }
+
+  async _abspielen(tam, index, wer, zeit) {
+    this._spieler = { tam: Number(tam), index: Number(index), wer, zeit, url: "", fehler: "" };
+    this._abFrage = null;
+    this._render();
+    try {
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/pebs_fritzbox/ab/${Number(tam)}/${Number(index)}`, expires: 900 });
+      if (this._spieler && this._spieler.tam === Number(tam) && this._spieler.index === Number(index)) this._spieler.url = r.path;
+    } catch (err) {
+      if (this._spieler) this._spieler.fehler = `Abspielen nicht möglich: ${err?.message || err}`;
+    }
+    this._render();
+  }
+
+  /* Fehler beim Laden der Aufnahme anzeigen (ein <audio> meldet ihn nur als Ereignis) */
+  _spielerBinden() {
+    const a = this.shadowRoot.querySelector("audio[data-spieler]");
+    if (!a || a._pebsGebunden) return;
+    a._pebsGebunden = true;
+    a.addEventListener("error", () => {
+      if (!this._spieler) return;
+      this._spieler.fehler = "Die Aufnahme ließ sich nicht laden – vielleicht in der FRITZ!Box schon gelöscht. Unten „Aktualisieren“.";
+      this._render();
+    });
+    a.addEventListener("play", () => { setTimeout(() => this._laden(), 1500); }, { once: true }); // „neu“ ist dann weg
   }
 
   // ------------------------------------------------------------ Reiter Anrufliste
@@ -2215,7 +2182,7 @@ class PebsFritzKarte extends HTMLElement {
     const arten = [["alle", "Alle"], ["verpasst", "Verpasst"], ["ab", "AB"], ["angenommen", "Angenommen"], ["ausgehend", "Ausgehend"], ["abgewiesen", "Abgewiesen"]];
     const filter = `<div class="pchips">${arten.map(([id, t]) => `<button type="button" class="pchip${this._art === id ? " an" : ""}" data-aktion="art" data-wert="${id}">${t}</button>`).join("")}</div>
       <label class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" data-feld="suche" value="${esc(this._suche)}" placeholder="Name oder Nummer suchen" autocomplete="off"></label>`;
-    return [["filter", filter], ["liste", this._anrufListe()], ["erkl", this._erklAnrufe()]];
+    return [["hinweise", this._hinweise()], ["spieler", this._spielerHtml()], ["filter", filter], ["liste", this._anrufListe()], ["erkl", this._erklAnrufe() + this._erklAblauf()]];
   }
 
   _anrufHtml(a) {
@@ -2238,7 +2205,7 @@ class PebsFritzKarte extends HTMLElement {
         <button type="button" class="knopf klein ${regel?.ignorieren ? "" : "flach"}" data-aktion="regel" data-nummer="${esc(a.norm)}" data-name="${esc(a.name || "")}" data-ignorieren="1"><ha-icon icon="mdi:phone-cancel"></ha-icon><span>nie melden</span></button>
         ${regel ? `<button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(a.norm)}" data-loeschen="1"><ha-icon icon="mdi:pin-off-outline"></ha-icon><span>Regel löschen</span></button>` : ""}</div>` : "";
       unten = `<div class="mehr">${zu ? `<div class="klein">${zu.ignorieren ? "Wird nicht gemeldet" : `Meldung an ${esc(namen(zu.namen))}`} – ${esc(zu.grund)}</div>` : ""}${regeln}
-        <div class="knoepfe">${a.tel ? `<a class="knopf klein" href="${esc(a.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a><button type="button" class="knopf klein flach" data-aktion="waehlen" data-nummer="${esc(a.norm)}"><ha-icon icon="mdi:phone-dial-outline"></ha-icon><span>Über die FRITZ!Box wählen</span></button>` : ""}</div>
+        <div class="knoepfe">${a.ab_nachricht ? `<button type="button" class="knopf klein" data-aktion="ab-spielen" data-tam="${esc(a.ab_nachricht.tam)}" data-index="${esc(a.ab_nachricht.index)}" data-wer="${esc(wer)}" data-zeit="${esc(a.zeit)}"><ha-icon icon="mdi:play"></ha-icon><span>Nachricht anhören</span></button>` : ""}${a.tel ? `<a class="knopf klein ${a.ab_nachricht ? "flach" : ""}" href="${esc(a.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a><button type="button" class="knopf klein flach" data-aktion="waehlen" data-nummer="${esc(a.norm)}"><ha-icon icon="mdi:phone-dial-outline"></ha-icon><span>Über die FRITZ!Box wählen</span></button>` : ""}${offen ? `<button type="button" class="knopf klein flach" data-aktion="assistent"><ha-icon icon="mdi:arrow-right"></ha-icon><span>Rückruf im Assistenten</span></button>` : ""}</div>
         ${PebsWeitergeben.knoepfe(this, { id: `fritz-anruf-${a.schluessel}`, titel: `${artText}: ${wer}`, text: PebsWeitergeben.text(`${this._uhr.wann(a.zeit)} Uhr`, a.anzeige && a.name ? a.anzeige : "", details.join(", "), a.dauer_min > 0 ? `${a.dauer_min} Min.` : ""), quelle: HERKUNFT, aufgabe: `Zurückrufen: ${wer}` }, { kompakt: true })}</div>`;
     }
     return `<div class="anruf f-${farbe}${auf ? " auf" : ""}">
@@ -2246,7 +2213,7 @@ class PebsFritzKarte extends HTMLElement {
         <ha-icon class="a-icon" icon="${icon}" title="${esc(artText)}"></ha-icon>
         <span class="a-text"><span class="a-wer">${esc(wer)}${a.name && a.anzeige ? ` <span class="nummer">${esc(a.anzeige)}</span>` : ""}</span>
         <span class="a-unter">${esc([artText, ...details].join(" · "))}</span>
-        ${zu && !zu.ignorieren && ["verpasst", "ab", "abgewiesen"].includes(a.art) ? `<span class="a-fuer">→ ${esc(namen(zu.namen))}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : a.rueckruf ? ` <span class="chip gut">erledigt</span>` : ""}</span>` : ""}
+        ${zu && !zu.ignorieren && ["verpasst", "ab", "abgewiesen"].includes(a.art) ? `<span class="a-fuer">→ ${esc(namen(zu.namen))}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : a.rueckruf ? ` <span class="chip gut">erledigt</span>` : ""}${a.ab_nachricht ? ` <span class="chip${a.ab_nachricht.neu ? " warnung" : ""}"><ha-icon icon="mdi:voicemail"></ha-icon>${a.ab_nachricht.neu ? "neue Nachricht" : "Nachricht"}</span>` : ""}</span>` : ""}
         ${zu?.ignorieren ? `<span class="a-fuer"><span class="chip">wird nicht gemeldet</span></span>` : ""}</span>
         <span class="a-zeit">${esc(rechts)}</span>
       </button>${unten}</div>`;
@@ -2258,6 +2225,54 @@ class PebsFritzKarte extends HTMLElement {
       <li>Bei eingehenden Anrufen steht, wer die Meldung bekommt bzw. bekommen würde – angetippt auch, warum.</li>
       <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung) oder die Regel wieder löschen. Festgelegte Nummern stehen auch in den Einstellungen.</li>
       <li>Die Suche findet Namen, Nummern (auch Teile) und Telefone.</li></ul>`);
+  }
+
+  // ------------------------------------------------------------ Reiter Anrufbeantworter
+
+  _tabAb() {
+    const ab = this._d?.ab || {};
+    const liste = ab.nachrichten || [];
+    const tams = (ab.tams || []).filter((t) => t.anzeigen !== false);
+    const kopf = tams.length ? `<div class="pchips">${tams.map((t) => `<span class="status ${t.an ? "gut" : "warnung"}"><ha-icon icon="mdi:voicemail"></ha-icon>${esc(t.name)}: ${t.an ? "an" : "aus"}</span>`).join("")}${ab.zeit ? `<small>gelesen ${esc(this._uhr.vor(ab.zeit))}</small>` : ""}</div>` : "";
+    const fehler = ab.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(ab.fehler)}</div></div>` : "";
+    const zeilen = liste.map((m) => this._nachrichtHtml(m, tams.length > 1 ? (tams.find((t) => t.index === m.tam)?.name || "") : "")).join("");
+    const gehoert = liste.filter((m) => !m.neu).length;
+    const alle = gehoert ? (this._abFrage === "alle" ? `<div class="frage"><b>${gehoert === 1 ? "Die abgehörte Nachricht" : `Alle ${gehoert} abgehörten Nachrichten`} in der FRITZ!Box löschen?</b> <small>Neue bleiben.</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="ab-alle">Löschen</button><button type="button" class="knopf klein flach" data-aktion="ab-frage-nein">Abbrechen</button></div></div>`
+      : `<div class="knoepfe"><button type="button" class="knopf klein flach" data-aktion="ab-frage" data-key="alle"><ha-icon icon="mdi:delete-sweep-outline"></ha-icon><span>Alle abgehörten löschen (${gehoert})</span></button></div>`) : "";
+    return [["kopf", kopf + fehler], ["spieler", this._spielerHtml()],
+      ["liste", liste.length ? `<div class="liste">${zeilen}</div>` : this._leer("mdi:voicemail", "Keine Nachrichten auf dem Anrufbeantworter.")],
+      ["alle", alle], ["erkl", this._erklAb()]];
+  }
+
+  _nachrichtHtml(m, tamName) {
+    const key = m.schluessel;
+    const offen = m.rueckruf && m.rueckruf_status === "offen";
+    const unter = [`${this._uhr.wann(m.zeit)} Uhr`, m.dauer_min ? `${m.dauer_min} Min.` : "", tamName, (m.fuer_namen || []).length ? `für ${namen(m.fuer_namen)}` : ""].filter(Boolean);
+    const spielt = this._spieler && `${this._spieler.tam}-${this._spieler.index}` === key;
+    return `<div class="nachricht${m.neu ? " neu" : ""}${spielt ? " spielt" : ""}" data-key="${esc(key)}">
+      <div class="rr-kopf"><ha-icon class="rr-icon" icon="${m.neu ? "mdi:voicemail" : "mdi:email-open-outline"}"></ha-icon><div class="rr-text">
+        <div class="rr-wer"><b>${esc(m.name || m.anzeige || "Nummer unterdrückt")}</b>${m.name && m.anzeige ? ` <span class="nummer">${esc(m.anzeige)}</span>` : ""}${m.neu ? ` <span class="chip warnung">neu</span>` : ""}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : m.rueckruf ? ` <span class="chip gut">Rückruf erledigt</span>` : ""}</div>
+        <div class="rr-unter">${esc(unter.join(" · "))}</div></div></div>
+      <div class="knoepfe">
+        <button type="button" class="knopf klein" data-aktion="ab-spielen" data-tam="${esc(m.tam)}" data-index="${esc(m.index)}" data-wer="${esc(m.wer || "")}" data-zeit="${esc(m.zeit || "")}"><ha-icon icon="mdi:play"></ha-icon><span>${spielt ? "Läuft oben" : "Anhören"}</span></button>
+        ${m.tel ? `<a class="knopf klein flach" href="${esc(m.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a>` : ""}
+        ${offen ? `<button type="button" class="knopf klein flach" data-aktion="assistent"><ha-icon icon="mdi:arrow-right"></ha-icon><span>Rückruf im Assistenten</span></button>` : ""}
+        <button type="button" class="knopf klein flach" data-aktion="ab-markieren" data-tam="${esc(m.tam)}" data-index="${esc(m.index)}" data-wert="${m.neu ? "gelesen" : "ungelesen"}"><ha-icon icon="${m.neu ? "mdi:email-open-outline" : "mdi:email-outline"}"></ha-icon><span>${m.neu ? "Als gehört markieren" : "Als neu markieren"}</span></button>
+        <button type="button" class="knopf klein flach" data-aktion="ab-frage" data-key="${esc(key)}"><ha-icon icon="mdi:delete-outline"></ha-icon><span>Löschen</span></button>
+      </div>
+      ${this._abFrage === key && !spielt ? this._abFrageHtml(m.tam, m.index) : ""}
+      ${PebsWeitergeben.knoepfe(this, { id: `fritz-ab-${key}-${m.zeit}`, titel: `Nachricht auf dem AB: ${m.wer || "Unbekannt"}`, text: PebsWeitergeben.text(`${this._uhr.wann(m.zeit)} Uhr`, m.dauer_min ? `${m.dauer_min} Min.` : "", (m.fuer_namen || []).length ? `für ${namen(m.fuer_namen)}` : ""), quelle: HERKUNFT, aufgabe: `Zurückrufen: ${m.wer || "Unbekannt"}`, fragen: false }, { kompakt: true })}
+    </div>`;
+  }
+
+  _erklAb() {
+    const f = this._d?.ab?.format;
+    return this._erkl("ab-wie", "So funktioniert der Anrufbeantworter hier", `<ul>
+      <li>Die Nachrichten kommen direkt aus der FRITZ!Box (alle zehn Minuten und nach jedem Anruf beim AB neu gelesen). Die Aufnahme selbst wird erst beim <b>Anhören</b> geholt und nicht in Home Assistant gespeichert.</li>
+      <li>Beim Anhören wird die Nachricht auch in der FRITZ!Box als <b>gehört</b> markiert – die Anzeige „neue Nachricht“ an den Telefonen verschwindet dann. „Als neu markieren“ holt sie zurück.</li>
+      <li><b>Löschen</b> löscht die Nachricht in der FRITZ!Box – sie ist danach auch dort weg. „Alle abgehörten löschen“ lässt neue Nachrichten stehen.</li>
+      <li>Der Rückruf zum Anruf steht im Persönlichen Assistenten unter „Zu entscheiden“ – dort lässt sich die Nachricht ebenfalls anhören. Löschen der Nachricht erledigt den Rückruf nicht.</li>
+      <li>In der Anrufliste hat jeder Anruf mit Nachricht den Knopf „Nachricht anhören“.</li>${f ? `<li><small>Format der letzten Aufnahme: ${esc(f)}</small></li>` : ""}</ul>`);
   }
 
   // ------------------------------------------------------------ Reiter Einstellungen
@@ -2363,7 +2378,8 @@ class PebsFritzKarte extends HTMLElement {
         ${m.an && !m.verbunden && m.fehler ? `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>${esc(m.fehler)}</span></div>` : ""}
         <label>Ohne Anrufmonitor die Anrufliste alle <input class="feld zahl" type="number" min="20" max="3600" data-e="abfrage_s" data-typ="zahl" value="${esc(e.abfrage_s ?? 60)}" style="width:76px"> Sekunden holen</label>
         <label>E-Mails verschicken mit <select class="auswahl" data-e="mail_konto"><option value="">– kein E-Mail-Konto –</option>${konten.map((k) => `<option value="${esc(k.wert)}"${e.mail_konto === k.wert ? " selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label>
-        <label>Tipp auf die Handy-Meldung öffnet <input class="feld breit" type="text" data-e="link" value="${esc(e.link || "")}" placeholder="/dashboard-…/anrufe" autocomplete="off"></label>
+        <label>Tipp auf die Handy-Meldung öffnet <input class="feld breit" type="text" data-e="link" value="${esc(e.link || "")}" placeholder="/pebs-assistent/…" autocomplete="off"></label>
+        ${d.assistent_da ? `<div class="knoepfe"><button type="button" class="knopf klein flach" data-aktion="link-assistent" title="Adresse der Karte des peBs Assistent mit den Rückrufen unter „Zu entscheiden“ eintragen – danach Speichern"><ha-icon icon="mdi:link-variant"></ha-icon><span>Rückrufe im peBs Assistent eintragen</span></button></div>` : ""}
         <label class="schalter"><input type="checkbox" data-e="assistent" data-typ="bool"${e.assistent !== false ? " checked" : ""}><span>Offene Rückrufe im peBs Assistent unter „Zu entscheiden“${d.assistent_da ? "" : ` <small class="orange">(peBs Assistent nicht gefunden)</small>`}</span></label>
       </div>`;
   }
@@ -2403,6 +2419,8 @@ class PebsFritzKarte extends HTMLElement {
       <li>Der Zugang (Adresse, Benutzer, Kennwort) kommt aus der Integration <b>FRITZ!Box Tools</b> – hier gibt es nichts einzutragen. Der Benutzer braucht in der FRITZ!Box das Recht „Sprachnachrichten, Faxnachrichten, FRITZ!App Fon und Anrufliste“.</li>
       <li>Den <b>Anrufmonitor</b> schaltest du einmal an einem Telefon an der FRITZ!Box mit <b>#96*5*</b> ein (aus: #96*4*). Ohne ihn wird die Anrufliste regelmäßig geholt.</li>
       <li>Für <b>Über die FRITZ!Box wählen</b> in der FRITZ!Box unter Telefonie → Anrufe → Wählhilfe einschalten und das Telefon wählen.</li>
+      <li><b>Anrufbeantworter</b>: Abspielen und Löschen gehen mit demselben Zugang. Angezeigt werden die Anrufbeantworter, die in der FRITZ!Box sichtbar sind.</li>
+      <li><b>Tipp auf die Handy-Meldung</b>: „Rückrufe im peBs Assistent eintragen“ setzt die Adresse der Karte des Assistenten mit den Rückrufen unter „Zu entscheiden“ – danach Speichern. Leer: der Tipp öffnet nur die App.</li>
       <li>Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung übernommen; nach einer langen Pause (über 12 Stunden alt) ebenso.</li>
       <li>Für Automationen: Ereignisse <code>pebs_fritzbox_anruf</code> (jeder neue Anruf) und <code>pebs_fritzbox_klingelt</code> (Anrufmonitor), Sensoren „Offene Rückrufe“ und „Letzter Anruf“, To-do-Liste „Rückrufe“.</li></ul>`);
   }
@@ -2455,34 +2473,36 @@ class PebsFritzKarte extends HTMLElement {
       });
       return;
     }
-    if (a === "person-filter") { this._person = el.dataset.wert; this._render(); return; }
     if (a === "art") { this._art = el.dataset.wert; this._anzahl = 80; this._render(); return; }
     if (a === "anrufe-mehr") { this._anzahl += 80; this._render(); return; }
     if (a === "anruf-auf") { const k = el.dataset.key; if (this._auf.has(k)) this._auf.delete(k); else this._auf.add(k); this._teilNeu("liste", this._anrufListe()); return; }
-    if (a === "mehr") { const k = el.dataset.id; if (this._mehr.has(k)) this._mehr.delete(k); else this._mehr.add(k); this._frage = null; this._render(); return; }
-    if (a === "frage") { this._frage = el.dataset.id; this._render(); return; }
-    if (a === "frage-nein") { this._frage = null; this._render(); return; }
-    if (a === "rr") {
-      const daten = { id: el.dataset.id, aktion: el.dataset.was };
-      if (el.dataset.person) daten.person = el.dataset.person;
-      if (el.dataset.alle) { daten.aktion = "zuordnen"; daten.personen = this._personen().map((p) => p.id); }
-      if (daten.aktion === "spaeter") daten.stunden = 2;
-      this._sp.speichern(el, async () => {
-        const r = await this._dienst("rueckruf", daten);
-        if (daten.aktion === "sperren") this._frage = null;
-        await this._laden();
-        return r?.ok === false ? (r.fehler || "Nicht gespeichert") : true;
-      }, daten.aktion === "erledigt" ? { ok: "✓ Erledigt" } : {});
+    if (a === "link-assistent") {
+      this._hass.callWS({ type: "pebs_assistent/ort" }).then((r) => {
+        if (!r?.pfad) { PebsWeitergeben.meldung(this, el, "Karte des Assistenten nicht gefunden", false); return; }
+        this._setzeEnt("link", `${r.pfad}?pebs=entscheiden&pebs_ziel=${DOMAIN}&pebs_gruppe=rueckrufe`);
+        this._render();
+      }).catch(() => PebsWeitergeben.meldung(this, el, "peBs Assistent nicht gefunden", false));
       return;
     }
-    if (a === "notiz") {
-      const id = el.dataset.id;
+    if (a === "assistent") {
+      this._zumAssistenten().then((ok) => { if (!ok) PebsWeitergeben.meldung(this, el, "peBs Assistent nicht gefunden", false); });
+      return;
+    }
+    if (a === "ab-spielen") { this._abspielen(el.dataset.tam, el.dataset.index, el.dataset.wer, el.dataset.zeit); return; }
+    if (a === "spieler-zu") { this._spieler = null; this._abFrage = null; this._render(); return; }
+    if (a === "ab-frage") { this._abFrage = el.dataset.key; this._render(); return; }
+    if (a === "ab-frage-nein") { this._abFrage = null; this._render(); return; }
+    if (a === "ab-loeschen" || a === "ab-markieren" || a === "ab-alle") {
+      const daten = a === "ab-alle" ? { aktion: "abgehoerte_loeschen" } : { aktion: a === "ab-loeschen" ? "loeschen" : el.dataset.wert, tam: Number(el.dataset.tam), index: Number(el.dataset.index) };
       this._sp.speichern(el, async () => {
-        await this._dienst("rueckruf", { id, aktion: "notiz", notiz: this._notiz[id] ?? "" });
-        delete this._notiz[id];
+        const r = await this._dienst("anrufbeantworter", daten);
+        if (a !== "ab-markieren") {
+          this._abFrage = null;
+          if (a === "ab-alle" || (this._spieler && this._spieler.tam === daten.tam && this._spieler.index === daten.index)) this._spieler = null;
+        }
         await this._laden();
-        return true;
-      });
+        return r?.ok === false ? (r.text || "Nicht gelungen") : true;
+      }, a === "ab-markieren" ? {} : { laeuft: "Wird gelöscht …", ok: "✓ Gelöscht", fehler: "✗ Nicht gelöscht" });
       return;
     }
     if (a === "waehlen") {
@@ -2579,7 +2599,6 @@ class PebsFritzKarte extends HTMLElement {
     if (!(el instanceof HTMLElement)) return;
     if (el.dataset.feld === "suche") { this._suche = el.value; this._anzahl = 80; this._teilNeu("liste", this._anrufListe()); return; }
     if (el.dataset.feld === "neue-person") { this._neuePerson = el.value; return; }
-    if (el.dataset.notiz !== undefined) { this._notiz[el.dataset.notiz] = el.value; return; }
     if (el.dataset.aktion === "app-wahl") return; // über click
     const pfad = el.dataset.e;
     if (!pfad) return;
@@ -2662,6 +2681,14 @@ class PebsFritzKarte extends HTMLElement {
       .mehr-zeile { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 5px 0; } .mehr-titel { font-size: 12px; color: var(--ink2); min-width: 120px; }
       .mehr-zeile .feld { flex: 1; min-width: 160px; }
       .frage { border: 1px solid var(--rot); border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
+      .rueckruf-knopf { background: var(--rot); border-color: var(--rot); }
+      .spieler { border: 2px solid var(--akzent); border-radius: 12px; padding: 8px 10px; margin: 6px 0 10px; background: color-mix(in srgb, var(--akzent) 6%, transparent); }
+      .sp-kopf { display: flex; align-items: center; gap: 8px; } .sp-kopf > ha-icon { color: var(--akzent); --mdc-icon-size: 24px; flex: none; }
+      .sp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; } .sp-text small { font-size: 12px; }
+      .spieler audio { width: 100%; margin: 8px 0 2px; }
+      .nachricht { border: 1px solid var(--rand); border-left: 4px solid var(--ink2); border-radius: 12px; padding: 8px 10px; }
+      .nachricht.neu { border-left-color: var(--orange); background: var(--wash); } .nachricht.neu .rr-icon { color: var(--orange); }
+      .nachricht.spielt { border-color: var(--akzent); }
       .tag-kopf { font-size: 12px; font-weight: 600; color: var(--ink2); margin: 12px 0 4px; text-transform: none; }
       .anrufe { display: flex; flex-direction: column; }
       .anruf { border-bottom: 1px solid var(--rand); } .anruf.auf { background: var(--wash); border-radius: 10px; }

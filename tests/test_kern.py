@@ -10,6 +10,10 @@ from typing import Any
 import ha_attrappe
 from conftest import (
     FESTNETZ_A,
+    ab_liste_xml,
+    ab_nachricht,
+    ab_nachrichten_xml,
+    alaw_wav,
     FESTNETZ_B,
     FREMD,
     HAUPT,
@@ -26,7 +30,7 @@ import pytest
 
 from custom_components import pebs_fritzbox
 from custom_components.pebs_fritzbox import kern as kern_modul, melden
-from custom_components.pebs_fritzbox.const import DOMAIN
+from custom_components.pebs_fritzbox.const import DOMAIN, VERSION
 from custom_components.pebs_fritzbox.fritz import FritzFehler
 
 
@@ -63,6 +67,27 @@ class Box:
     def waehlen(self, nummer: str) -> None:
         Box.gewaehlt.append(nummer)
 
+    ab = ab_nachrichten_xml()
+    ab_aufrufe: list[Any] = []
+
+    def ab_liste(self) -> str:
+        return ab_liste_xml()
+
+    def ab_nachrichten(self, tam: int) -> str:
+        Box.ab_aufrufe.append(("liste", tam))
+        return Box.ab
+
+    def ab_datei(self, pfad: str) -> bytes:
+        Box.ab_aufrufe.append(("datei", pfad))
+        return alaw_wav(bytes([0xD5, 0x55] * 4))
+
+    def ab_loeschen(self, tam: int, nachricht: int) -> None:
+        Box.ab_aufrufe.append(("loeschen", tam, nachricht))
+        Box.ab = Box.ab.replace(f"<Index>{nachricht}</Index>", "<Index>x</Index>")
+
+    def ab_markieren(self, tam: int, nachricht: int, gelesen: bool = True) -> None:
+        Box.ab_aufrufe.append(("markieren", tam, nachricht, gelesen))
+
 
 class Monitor:
     gestartet: list[str] = []
@@ -88,6 +113,8 @@ def nachbauten(monkeypatch: Any) -> None:
     Box.fehler = None
     Box.abrufe = []
     Box.gewaehlt = []
+    Box.ab = ab_nachrichten_xml()
+    Box.ab_aufrufe = []
     Monitor.gestartet = []
     MAILS.clear()
     monkeypatch.setattr(kern_modul, "FritzZugang", Box)
@@ -341,6 +368,8 @@ async def test_beispiel_ansicht_fuer_karte(hass):
         anruf(2, 2, datum(12, 9, 30), gegen=OMA, name="Oma"),
         anruf(1, 1, datum(12, 9, 0), gegen="0800123456", name="", geraet="Mobilteil Anna", dauer="0:03"),
     ]
+    Box.ab = ab_nachrichten_xml(ab_nachricht(3, datum(12, 11, 20), MAX, name="Max Muster"),
+                                ab_nachricht(1, datum(11, 18, 0), OMA, name="Oma", neu=False))
     await _abruf(kern, anrufliste(*liste), 12, 11, 55)
     await _dienst(hass, "regel", {"nummer": "0800123456", "ignorieren": True, "name": "Werbung"})
     kern.klingelt = {"nummer": "0170 1110001", "name": "Max Muster", "eigene": FESTNETZ_B, "art": "Mobil",
@@ -375,7 +404,7 @@ async def test_alte_anrufe_und_wechsel_von_1_0_0(hass):
     hass.speicher["pebs_fritzbox.daten"] = gespeichert
     await kern.async_laden()
     assert kern.daten["rueckrufe"] == [] and kern.daten["basis"] is False
-    assert [p["id"] for p in kern.e["personen"]] == ["anna", "bert"] and kern.daten["version"] == "1.0.1"
+    assert [p["id"] for p in kern.e["personen"]] == ["anna", "bert"] and kern.daten["version"] == VERSION
 
 
 @pytest.mark.asyncio
@@ -389,3 +418,48 @@ async def test_rueckrufe_ohne_person_werden_zugeordnet(hass):
     r = kern.ansicht["offen"][0]
     assert r["fuer"] == ["bert"] and r["quelle"] == "telefonbuch"
     assert hass.services.von("notify") == []  # still – keine Meldung für schon übernommene
+
+
+@pytest.mark.asyncio
+async def test_anrufbeantworter_abspielen_und_loeschen(hass):
+    kern = await _einrichten(hass)
+    await _abruf(kern, anrufliste(), 12, 11, 0)
+    Box.ab = ab_nachrichten_xml(ab_nachricht(3, datum(12, 11, 20), MAX, name="Max Muster"),
+                                ab_nachricht(1, datum(11, 18, 0), OMA, neu=False))
+    ab_anruf = anruf(9, 1, datum(12, 11, 20), gegen=MAX, name="Max Muster", port=40, geraet="Anrufbeantworter 1",
+                     dauer="0:01", pfad="/download.lua?path=/data/tam/rec/rec.0.003")
+    await _abruf(kern, anrufliste(ab_anruf), 12, 11, 22)  # Anruf beim AB → Nachrichten neu lesen
+    ab = kern.ansicht["ab"]
+    assert ab["neu"] == 1 and [m["schluessel"] for m in ab["nachrichten"]] == ["0-3", "0-1"]
+    m = ab["nachrichten"][0]
+    assert m["url"] == "/api/pebs_fritzbox/ab/0/3" and m["rueckruf_status"] == "offen" and m["fuer_namen"] == ["Bert"]
+    assert ab["tams"][0]["name"] == "Anrufbeantworter 1" and ("liste", 1) not in Box.ab_aufrufe  # ausgeblendeter AB
+    assert kern.ansicht["anrufe"][0]["ab_nachricht"]["url"] == "/api/pebs_fritzbox/ab/0/3"
+    # im peBs Assistent: „Nachricht anhören“
+    eintrag = (await _dienst(hass, "assistent_offen", {}))["gruppen"][0]["eintraege"][0]
+    assert eintrag["datei"] == "/api/pebs_fritzbox/ab/0/3" and eintrag["datei_text"] == "Nachricht anhören"
+    # Abspielen: Aufnahme holen, für den Browser umwandeln, in der FRITZ!Box als gehört markieren
+    wav = await kern.async_ab_audio(0, 3)
+    assert wav[:4] == b"RIFF" and ("datei", "/download.lua?path=/data/tam/rec/rec.0.003") in Box.ab_aufrufe
+    assert ("markieren", 0, 3, True) in Box.ab_aufrufe and kern.ansicht["ab"]["neu"] == 0
+    assert kern.ansicht["ab"]["format"] == "A-law 8000 Hz → PCM"
+    anzahl = len([x for x in Box.ab_aufrufe if x[0] == "datei"])
+    await kern.async_ab_audio(0, 3)  # aus dem Zwischenspeicher
+    assert len([x for x in Box.ab_aufrufe if x[0] == "datei"]) == anzahl
+    # über die Ansicht in __init__ (mit Anmeldung bzw. signiert)
+    ansicht = next(v for v in hass.http.ansichten if v.name == "api:pebs_fritzbox:ab")
+    antwort = await ansicht.get(None, "0", "3")
+    assert antwort.kwargs["content_type"] == "audio/wav" and antwort.kwargs["body"] == wav
+    assert (await ansicht.get(None, "x", "3")).kwargs["status"] == 404
+    # Löschen, als neu markieren, alle abgehörten löschen
+    r = await _dienst(hass, "anrufbeantworter", {"aktion": "ungelesen", "tam": 0, "index": 1})
+    assert r["ok"] and ("markieren", 0, 1, False) in Box.ab_aufrufe
+    r = await _dienst(hass, "anrufbeantworter", {"aktion": "loeschen", "tam": 0, "index": 3})
+    assert r["text"] == "Nachricht in der FRITZ!Box gelöscht." and ("loeschen", 0, 3) in Box.ab_aufrufe
+    assert [m["schluessel"] for m in kern.ansicht["ab"]["nachrichten"]] == ["0-1"]
+    with pytest.raises(ha_attrappe.ServiceValidationError):
+        await _dienst(hass, "anrufbeantworter", {"aktion": "loeschen"})
+    Box.ab = ab_nachrichten_xml(ab_nachricht(5, datum(12, 12, 0), FREMD), ab_nachricht(4, datum(12, 10, 0), OMA, neu=False))
+    await _dienst(hass, "anrufbeantworter", {"aktion": "aktualisieren"})
+    r = await _dienst(hass, "anrufbeantworter", {"aktion": "abgehoerte_loeschen"})
+    assert ("loeschen", 0, 4) in Box.ab_aufrufe and ("loeschen", 0, 5) not in Box.ab_aufrufe

@@ -62,6 +62,31 @@ def nummernliste(*nummern: tuple[str, str]) -> str:
     return f'<?xml version="1.0"?><List>{items}</List>'
 
 
+def ab_liste_xml() -> str:
+    return ('<?xml version="1.0"?><List><TAMRunning>1</TAMRunning><Stick>0</Stick><Status>0</Status><Capacity>110</Capacity>'
+            '<Item><Index>0</Index><Display>1</Display><Enable>1</Enable><Name>Anrufbeantworter 1</Name></Item>'
+            '<Item><Index>1</Index><Display>0</Display><Enable>0</Enable><Name></Name></Item></List>')
+
+
+def ab_nachricht(index: int, datum_: str, nummer: str, *, name: str = "", neu: bool = True, tam: int = 0) -> str:
+    return (f"<Message><Index>{index}</Index><Tam>{tam}</Tam><Called>{HAUPT}</Called><Date>{datum_}</Date>"
+            f"<Duration>0:01</Duration><Inbook>{1 if name else 0}</Inbook><Name>{name}</Name><New>{1 if neu else 0}</New>"
+            f"<Number>{nummer}</Number><Path>/data/tam/rec/rec.{tam}.{index:03d}</Path></Message>")
+
+
+def ab_nachrichten_xml(*nachrichten: str) -> str:
+    return '<?xml version="1.0" encoding="utf-8"?><Root>' + "".join(nachrichten) + "</Root>"
+
+
+def alaw_wav(proben: bytes, rate: int = 8000) -> bytes:
+    """WAV-Datei mit A-law-Proben (Format 6), wie sie ein Anrufbeantworter liefern kann."""
+    import struct  # noqa: PLC0415
+
+    fmt = struct.pack("<HHIIHH", 6, 1, rate, rate, 1, 8)
+    return (b"RIFF" + struct.pack("<I", 4 + 8 + len(fmt) + 8 + len(proben)) + b"WAVE" + b"fmt " + struct.pack("<I", len(fmt))
+            + fmt + b"data" + struct.pack("<I", len(proben)) + proben)
+
+
 def zeit(tag: int, stunde: int, minute: int) -> datetime:
     return datetime(2026, 12, tag, stunde, minute, tzinfo=ZONE)
 

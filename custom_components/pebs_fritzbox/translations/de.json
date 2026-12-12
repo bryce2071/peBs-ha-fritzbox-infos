@@ -47,6 +47,15 @@
         "whatsapp": "WhatsApp",
         "mail": "E-Mail"
       }
+    },
+    "ab_aktion": {
+      "options": {
+        "aktualisieren": "Neu lesen",
+        "loeschen": "Löschen",
+        "gelesen": "Als gehört markieren",
+        "ungelesen": "Als neu markieren",
+        "abgehoerte_loeschen": "Alle abgehörten löschen"
+      }
     }
   },
   "services": {
@@ -259,6 +268,24 @@
         "trotzdem": {
           "name": "Trotzdem",
           "description": "Nicht genutzt."
+        }
+      }
+    },
+    "anrufbeantworter": {
+      "name": "Anrufbeantworter",
+      "description": "Nachrichten der Anrufbeantworter neu lesen, eine Nachricht in der FRITZ!Box löschen, als gehört oder neu markieren oder alle abgehörten löschen.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "Was soll passieren?"
+        },
+        "tam": {
+          "name": "Anrufbeantworter",
+          "description": "Nummer des Anrufbeantworters (0 = erster)."
+        },
+        "index": {
+          "name": "Nachricht",
+          "description": "Kennung der Nachricht."
         }
       }
     }

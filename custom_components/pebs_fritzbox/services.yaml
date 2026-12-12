@@ -190,3 +190,28 @@ assistent_entscheiden:
     trotzdem:
       selector:
         boolean:
+
+anrufbeantworter:
+  fields:
+    aktion:
+      required: true
+      example: "loeschen"
+      selector:
+        select:
+          translation_key: ab_aktion
+          options:
+            - "aktualisieren"
+            - "loeschen"
+            - "gelesen"
+            - "ungelesen"
+            - "abgehoerte_loeschen"
+    tam:
+      selector:
+        number:
+          min: 0
+          max: 9
+    index:
+      selector:
+        number:
+          min: 0
+          max: 999

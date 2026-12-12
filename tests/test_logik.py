@@ -7,6 +7,10 @@ from datetime import timedelta
 
 from conftest import (
     FESTNETZ_A,
+    ab_liste_xml,
+    ab_nachricht,
+    ab_nachrichten_xml,
+    alaw_wav,
     FESTNETZ_B,
     FREMD,
     HAUPT,
@@ -344,3 +348,46 @@ def test_assistent_gruppe():
     logik.wieder_oeffnen(d["rueckrufe"][0])
     d["rueckrufe"][0]["fuer"] = ["anna"]
     assert logik.assistent_gruppe(d, j, mit_verworfen=False)["eintraege"] == []
+
+
+# ---------------------------------------------------------------- Anrufbeantworter
+
+
+def test_anrufbeantworter_lesen():
+    tams = logik.ab_liste_lesen(ab_liste_xml())
+    assert tams == [{"index": 0, "name": "Anrufbeantworter 1", "an": True, "anzeigen": True},
+                    {"index": 1, "name": "Anrufbeantworter 2", "an": False, "anzeigen": False}]
+    liste = logik.ab_nachrichten_lesen(ab_nachrichten_xml(
+        ab_nachricht(2, datum(12, 11, 20), MAX, name="Max Muster"),
+        ab_nachricht(1, datum(11, 9, 0), OMA, neu=False)), ZONE)
+    assert [m["index"] for m in liste] == [2, 1]
+    m = liste[0]
+    assert m["schluessel"] == "0-2" and m["neu"] and m["norm"] == MAX and m["name"] == "Max Muster"
+    assert m["pfad"] == "/download.lua?path=/data/tam/rec/rec.0.002" and m["zeit"] == zeit(12, 11, 20).isoformat()
+    assert not liste[1]["neu"]
+    assert logik.ab_kennung("/download.lua?path=/data/tam/rec/rec.0.012") == (0, 12)
+    assert logik.ab_pfad("/download.lua?path=x") == "/download.lua?path=x"
+    # zum Anruf: über die Aufnahme in der Anrufliste oder Nummer und Zeit
+    anrufe = logik.anrufliste_lesen(anrufliste(
+        anruf(7, 1, datum(12, 11, 20), gegen=MAX, port=40, dauer="0:01", pfad="/download.lua?path=/data/tam/rec/rec.0.002"),
+        anruf(6, 1, datum(11, 9, 1), gegen=OMA, port=40, dauer="0:01")), ZONE)
+    assert anrufe[0]["ab"] == [0, 2]
+    assert logik.ab_zu_anruf(liste[0], anrufe) == anrufe[0]["schluessel"]
+    assert logik.ab_zu_anruf(liste[1], anrufe) == anrufe[1]["schluessel"]  # Nummer, eine Minute daneben
+
+
+def test_aufnahme_fuer_browser():
+    wav, art = logik.wav_fuer_browser(alaw_wav(bytes([0xD5, 0x55, 0x2A])))
+    assert art == "A-law 8000 Hz → PCM" and wav[:4] == b"RIFF" and wav[8:12] == b"WAVE"
+    import struct
+    assert struct.unpack("<HHIIHH", wav[20:36]) == (1, 1, 8000, 16000, 2, 16)
+    proben = struct.unpack("<3h", wav[44:50])
+    assert proben == (8, -8, -32256)  # G.711 A-law: 0xD5 → +8, 0x55 → −8, 0x2A → −32256
+    # µ-law-Tabelle: 0xFF ist Stille, 0x00 der lauteste negative Wert
+    logik._tabellen()  # noqa: SLF001
+    assert logik._ULAW[0xFF] == 0 and logik._ULAW[0x00] == -32124  # noqa: SLF001
+    # PCM bleibt, wie es ist; ohne Kopf wird als A-law gelesen
+    pcm = logik._wav(b"\x01\x00\x02\x00", 8000)  # noqa: SLF001
+    assert logik.wav_fuer_browser(pcm) == (pcm, "WAV Format 1, 16 Bit, 8000 Hz")
+    roh, art = logik.wav_fuer_browser(bytes([0xD5] * 10))
+    assert roh[:4] == b"RIFF" and "ohne Kopf" in art

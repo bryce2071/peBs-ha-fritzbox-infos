@@ -7,6 +7,7 @@ import asyncio
 import copy
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -19,11 +20,14 @@ from homeassistant.util import dt as dt_util, slugify
 
 from . import logik, melden
 from .const import (
+    AB_ABSTAND,
+    AB_URL,
     ABFRAGE_MIT_MONITOR,
     AKTION_PRAEFIX,
     ANRUFLISTE_ANZAHL,
     ANRUFLISTE_NACH_PAUSE,
     ASSISTENT_DOMAIN,
+    DIENST_AB,
     DIENST_AKTUALISIEREN,
     DIENST_ASSISTENT_ENTSCHEIDEN,
     DIENST_ASSISTENT_OFFEN,
@@ -99,6 +103,9 @@ class FritzKern:
         self._letzte_ansage: datetime | None = None
         self._spaeter_abruf: Any = None
         self._takt_laeuft = False
+        self.ab: dict[str, Any] = {"tams": [], "nachrichten": [], "zeit": None, "fehler": "", "format": ""}
+        self._ab_naechste: datetime | None = None
+        self._ab_audio: dict[str, tuple[float, bytes]] = {}
 
     # ------------------------------------------------------------ Laden, Start, Stopp
 
@@ -354,6 +361,9 @@ class FritzKern:
             for a in neue:
                 self.hass.bus.async_fire(EREIGNIS_ANRUF, self._ereignis_daten(a, idx, tb_namen))
         self.daten["verarbeitet"] = (self.daten["verarbeitet"] + [a["schluessel"] for a in neue])[-2000:]
+        ab_neu = self._ab_naechste is None or jetzt >= self._ab_naechste or any(a.get("art") == "ab" for a in neue)
+        if ab_neu:
+            await self._ab_holen(zugang, jetzt)
         if auftraege:
             await self._ausfuehren(auftraege, jetzt)
         for rid in logik.aufraeumen(self.daten, jetzt):
@@ -363,7 +373,7 @@ class FritzKern:
             geaendert = True
         self._naechster_abruf = jetzt + timedelta(seconds=self._abstand())
         ansage = self._letzte_ansage is None or jetzt - self._letzte_ansage > timedelta(minutes=10)
-        if geaendert or ansage:
+        if geaendert or ansage or ab_neu:
             self._letzte_ansage = jetzt
             self._fertig(speichern=geaendert)
 
@@ -399,6 +409,101 @@ class FritzKern:
             self.status["firmware"] = info.get("firmware") or ""
         except FritzFehler:
             pass
+
+    # ------------------------------------------------------------ Anrufbeantworter
+
+    async def _ab_holen(self, zugang: FritzZugang, jetzt: datetime) -> None:
+        self._ab_naechste = jetzt + timedelta(seconds=AB_ABSTAND)
+        try:
+            tams = logik.ab_liste_lesen(await self.hass.async_add_executor_job(zugang.ab_liste))
+        except FritzFehler:
+            tams = []
+        if not tams:
+            tams = [{"index": 0, "name": "Anrufbeantworter", "an": True, "anzeigen": True}]
+        nachrichten: list[dict[str, Any]] = []
+        fehler = ""
+        for tam in tams:
+            if not tam.get("anzeigen", True):
+                continue
+            try:
+                xml = await self.hass.async_add_executor_job(zugang.ab_nachrichten, tam["index"])
+                nachrichten += logik.ab_nachrichten_lesen(xml, self._zone())
+            except (FritzFehler, ValueError) as err:
+                fehler = str(err)
+        nachrichten.sort(key=lambda m: (m.get("zeit") or "", m["index"]), reverse=True)
+        self.ab.update(tams=tams, nachrichten=nachrichten, zeit=logik.iso(jetzt), fehler=fehler)
+
+    def _ab_nachricht(self, tam: int, nr: int) -> dict[str, Any] | None:
+        return next((m for m in self.ab["nachrichten"] if m["tam"] == tam and m["index"] == nr), None)
+
+    async def async_ab_audio(self, tam: int, nr: int) -> bytes:
+        """Aufnahme für den Browser (16-Bit-PCM-WAV); danach in der FRITZ!Box als gehört markieren."""
+        schluessel = f"{tam}-{nr}"
+        gemerkt = self._ab_audio.get(schluessel)
+        if gemerkt and time.monotonic() - gemerkt[0] < 600:
+            return gemerkt[1]
+        zugang = self.zugang or await self._zugang()
+        if zugang is None:
+            raise FritzFehler("Keine Verbindung zur FRITZ!Box.")
+        n = self._ab_nachricht(tam, nr)
+        pfad = n["pfad"] if n and n.get("pfad") else logik.ab_pfad(f"/data/tam/rec/rec.{tam}.{nr:03d}")
+        roh = await self.hass.async_add_executor_job(zugang.ab_datei, pfad)
+        wav, art = await self.hass.async_add_executor_job(logik.wav_fuer_browser, roh)
+        self.ab["format"] = art
+        self._ab_audio[schluessel] = (time.monotonic(), wav)
+        for alt in sorted(self._ab_audio, key=lambda k: self._ab_audio[k][0])[:-4]:
+            self._ab_audio.pop(alt, None)
+        if n and n.get("neu"):
+            try:
+                await self.hass.async_add_executor_job(zugang.ab_markieren, tam, nr, True)
+                n["neu"] = False
+                self._fertig(speichern=False)
+            except FritzFehler as err:
+                _LOGGER.debug("%s: Nachricht %s nicht als gehört markiert: %s", NAME, schluessel, err)
+        return wav
+
+    async def _ab_dienst(self, d: dict[str, Any]) -> dict[str, Any]:
+        aktion = str(d.get("aktion") or "aktualisieren")
+        zugang = self.zugang or await self._zugang()
+        if zugang is None:
+            raise ServiceValidationError("Keine Verbindung zur FRITZ!Box.")
+        jetzt = self._jetzt()
+        text = ""
+        try:
+            if aktion in ("loeschen", "gelesen", "ungelesen"):
+                try:
+                    tam, nr = int(d.get("tam")), int(d.get("index"))
+                except (TypeError, ValueError) as err:
+                    raise ServiceValidationError("Welche Nachricht? (tam und index fehlen)") from err
+                if aktion == "loeschen":
+                    await self.hass.async_add_executor_job(zugang.ab_loeschen, tam, nr)
+                    text = "Nachricht in der FRITZ!Box gelöscht."
+                else:
+                    await self.hass.async_add_executor_job(zugang.ab_markieren, tam, nr, aktion == "gelesen")
+                    text = "Als gehört markiert." if aktion == "gelesen" else "Als neu markiert."
+                self._ab_audio.pop(f"{tam}-{nr}", None)
+            elif aktion == "abgehoerte_loeschen":
+                alte = [m for m in self.ab["nachrichten"] if not m.get("neu")]
+                for m in alte:
+                    await self.hass.async_add_executor_job(zugang.ab_loeschen, m["tam"], m["index"])
+                    self._ab_audio.pop(m["schluessel"], None)
+                text = f"{len(alte)} abgehörte Nachricht(en) in der FRITZ!Box gelöscht."
+            elif aktion != "aktualisieren":
+                raise ServiceValidationError(f"Unbekannte Aktion „{aktion}“.")
+        except FritzFehler as err:
+            raise ServiceValidationError(str(err)) from err
+        await self._ab_holen(zugang, jetzt)
+        self._fertig(speichern=False)
+        return {"ok": True, "text": text or "Nachrichten neu gelesen.", "nachrichten": len(self.ab["nachrichten"])}
+
+    def _ab_zu_anrufen(self) -> dict[str, dict[str, Any]]:
+        """Anruf-Schlüssel → Nachricht des Anrufbeantworters."""
+        aus: dict[str, dict[str, Any]] = {}
+        for m in self.ab["nachrichten"]:
+            k = logik.ab_zu_anruf(m, self.daten["anrufe"])
+            if k and k not in aus:
+                aus[k] = m
+        return aus
 
     def _ereignis_daten(self, a: dict[str, Any], idx: dict[str, Any], tb_namen: dict[str, str]) -> dict[str, Any]:
         zu = logik.zuordnen(a, self.e, self.daten["regeln"], idx, tb_namen, self.daten["verlauf"]) if a.get(
@@ -681,6 +786,8 @@ class FritzKern:
             return self._assistent_offen(d)
         if name == DIENST_ASSISTENT_ENTSCHEIDEN:
             return await self._assistent_entscheiden(d)
+        if name == DIENST_AB:
+            return await self._ab_dienst(d)
         raise ServiceValidationError(f"Unbekannter Dienst {name}")
 
     async def _einstellungen(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -792,6 +899,14 @@ class FritzKern:
             aus["anzahl"] = {"rueckrufe": 0}
             return aus
         gruppe = logik.assistent_gruppe(self.daten, self._jetzt(), logik.ja(d.get("mit_verworfen")))
+        zu_ab = self._ab_zu_anrufen()
+        for eintrag in [*gruppe["eintraege"], *(gruppe.get("verworfen") or [])]:
+            r = self._rueckruf(eintrag["id"]) or {}
+            m = next((zu_ab[k] for k in reversed(r.get("anrufe") or []) if k in zu_ab), None)
+            if m:
+                eintrag["datei"] = f"{AB_URL}/{m['tam']}/{m['index']}"
+                eintrag["datei_text"] = "Nachricht anhören"
+                eintrag["datei_icon"] = "mdi:play-circle-outline"
         aus["anzahl"] = {"rueckrufe": len(gruppe["eintraege"])}
         if not logik.ja(d.get("nur_anzahl")):
             aus["gruppen"] = [gruppe]
@@ -838,7 +953,7 @@ class FritzKern:
                 "personen_namen": logik.person_namen(self.e, regel.get("personen") or [])}
 
     def _anruf_ansicht(self, a: dict[str, Any], idx: dict[str, Any], tb_namen: dict[str, str],
-                       rueckrufe: dict[str, str]) -> dict[str, Any]:
+                       rueckrufe: dict[str, str], zu_ab: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
         norm = a.get("norm") or ""
         zu = None
         if a.get("art") != "ausgehend":
@@ -846,7 +961,10 @@ class FritzKern:
             zu = {"fuer": z["fuer"], "namen": logik.person_namen(self.e, z["fuer"]), "grund": z["grund"],
                   "quelle": z["quelle"], "ignorieren": bool(z.get("ignorieren"))}
         tb = logik.im_telefonbuch(idx, norm)
+        m = (zu_ab or {}).get(a.get("schluessel") or "")
         return {**a, "anzeige": logik.nummer_anzeige(norm), "eigene_anzeige": logik.nummer_anzeige(a.get("eigene")),
+                "ab_nachricht": {"tam": m["tam"], "index": m["index"], "neu": m["neu"],
+                                 "url": f"{AB_URL}/{m['tam']}/{m['index']}"} if m else None,
                 "art_text": logik.ARTEN.get(a.get("art") or "", ""),
                 "nummer_art": logik.NUMMER_ARTEN.get(logik.nummer_art(norm), ""), "tel": logik.tel_link(norm),
                 "zuordnung": zu, "rueckruf": rueckrufe.get(a.get("schluessel") or ""),
@@ -911,8 +1029,26 @@ class FritzKern:
         erledigt = sorted([r for r in d["rueckrufe"] if r.get("status") != "offen" and (r.get("erledigt") or "") >= grenze],
                           key=lambda r: r.get("erledigt") or "", reverse=True)[:60]
         zu_rueckruf = {k: r["id"] for r in d["rueckrufe"] for k in r.get("anrufe") or []}
-        anrufe = [self._anruf_ansicht(a, idx, tb_namen, zu_rueckruf) for a in d["anrufe"]
+        zu_ab = self._ab_zu_anrufen()
+        anrufe = [self._anruf_ansicht(a, idx, tb_namen, zu_rueckruf, zu_ab) for a in d["anrufe"]
                   if (a.get("zeit") or "") >= grenze][:300]
+        status_rr = {r["id"]: r.get("status") for r in d["rueckrufe"]}
+        ab_nachrichten = []
+        anruf_zu_ab = {id(m): k for k, m in zu_ab.items()}
+        for m in self.ab["nachrichten"]:
+            k = anruf_zu_ab.get(id(m))
+            rid = zu_rueckruf.get(k or "")
+            z = logik.zuordnen({"art": "ab", "norm": m.get("norm"), "eigene": m.get("eigene"), "name": m.get("name")},
+                               e, d["regeln"], idx, tb_namen, d["verlauf"])
+            tb_m = logik.im_telefonbuch(idx, m.get("norm"))
+            name = m.get("name") or (tb_m[0][1] if tb_m else "")
+            ab_nachrichten.append({**m, "anzeige": logik.nummer_anzeige(m.get("norm")),
+                                   "wer": logik.wer_text({"name": name, "norm": m.get("norm")}),
+                                   "name": name, "eigene_anzeige": logik.nummer_anzeige(m.get("eigene")),
+                                   "tel": logik.tel_link(m.get("norm")),
+                                   "url": f"{AB_URL}/{m['tam']}/{m['index']}",
+                                   "fuer_namen": logik.person_namen(e, z["fuer"]), "anruf": k,
+                                   "rueckruf": rid, "rueckruf_status": status_rr.get(rid or "")})
         heute = jetzt.date().isoformat()
         fritz = self.status.get("fritz") or {}
         self.ansicht = {
@@ -950,4 +1086,7 @@ class FritzKern:
             "geraete": d.get("geraete") or [],
             "protokoll": d.get("protokoll") or [],
             "assistent_da": self.hass.services.has_service(ASSISTENT_DOMAIN, "frage"),
+            "ab": {"tams": self.ab["tams"], "nachrichten": ab_nachrichten, "zeit": self.ab["zeit"],
+                   "fehler": self.ab["fehler"], "format": self.ab["format"],
+                   "neu": sum(1 for m in ab_nachrichten if m.get("neu"))},
         }
