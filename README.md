@@ -13,9 +13,9 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
 - **Zuordnung zur passenden Person** – der Reihe nach, das Erste, das passt, gilt:
   1. festgelegt für diese Nummer („immer an …“ bzw. „nie melden“),
   2. die angerufene eigene Rufnummer, wenn sie nur einer Person gehört,
-  3. das Telefonbuch der FRITZ!Box, in dem der Anrufer steht (Telefonbuch → Person),
+  3. ein Stichwort der Person im Namen des Anrufers (z. B. „Arbeit Anna“, „Annas Eltern“),
   4. frühere Gespräche mit dieser Nummer auf dem Telefon (Mobilteil) einer Person,
-  5. ein Stichwort der Person im Namen des Anrufers (z. B. „Arbeit Anna“),
+  5. ein Telefonbuch der FRITZ!Box, das einer Person gehört – wenn der Anrufer nicht auch in einem gemeinsamen steht,
   6. sonst an alle mit „bekommt Unklares“.
 - **Meldungen**: App-Meldung mit *Zurückrufen* (öffnet die Telefon-App), *Erledigt* und *Mache ich* (bei „an beide“:
   wer tippt, übernimmt – beim anderen verschwindet die Meldung) bzw. *In 2 Std.*; WhatsApp über die Integration

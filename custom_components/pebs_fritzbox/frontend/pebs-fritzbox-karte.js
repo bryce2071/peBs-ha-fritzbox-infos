@@ -10,7 +10,7 @@
  * Erklärungen.
  * Optionen: tab (rueckrufe | anrufe | einstellungen), titel.
  */
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2180,9 +2180,9 @@ class PebsFritzKarte extends HTMLElement {
       + this._erkl("rr-zuordnung", "Wer bekommt die Meldung?", `<p>Der Reihe nach – das Erste, das passt, gilt:</p><ol>
       <li><b>Festgelegt</b>: „immer an …“ bzw. „Nie mehr melden“ für diese Nummer (unter „Mehr“ oder in der Anrufliste).</li>
       <li><b>Angerufene Nummer</b>: gehört die eigene Rufnummer, auf der angerufen wurde, nur einer Person (Einstellungen → Zuordnung).</li>
-      <li><b>Telefonbuch</b>: steht der Anrufer in einem Telefonbuch der FRITZ!Box, das einer Person zugeordnet ist.</li>
-      <li><b>Frühere Gespräche</b>: wer mit dieser Nummer zuletzt auf seinem Telefon (Mobilteil) gesprochen hat – dafür die Telefone den Personen zuordnen.</li>
-      <li><b>Name</b>: enthält der Name im Telefonbuch ein Stichwort einer Person (z. B. „Arbeit Anna“).</li>
+      <li><b>Name</b>: enthält der Name im Telefonbuch ein Stichwort einer Person (z. B. „Arbeit Anna“, „Annas Eltern“).</li>
+      <li><b>Frühere Gespräche</b>: wer mit dieser Nummer schon auf seinem Telefon (Mobilteil) gesprochen hat – dafür die Telefone den Personen zuordnen.</li>
+      <li><b>Telefonbuch</b>: steht der Anrufer nur in einem Telefonbuch der FRITZ!Box, das einer Person zugeordnet ist. Steht er auch in einem gemeinsamen (ohne Person), zählt das nicht.</li>
       <li>Sonst ist es <b>nicht ableitbar</b> – dann bekommen es alle mit Haken bei „bekommt Unklares“, also meist beide.</li></ol>
       <p>Bei „an beide“ hat die App-Meldung den Knopf <b>Mache ich</b>: wer ihn tippt, übernimmt – beim anderen verschwindet die Meldung.</p>`)
       + this._erkl("rr-knoepfe", "Knöpfe in der Handy-Meldung und hier", `<ul>
@@ -2396,7 +2396,7 @@ class PebsFritzKarte extends HTMLElement {
       <li>Ohne Haken bei „bekommt Meldungen“ bleibt die Person eingetragen, bekommt aber nichts.</li></ul>`)
       + this._erkl("ei-zuordnung", "Zuordnung", `<ul>
       <li><b>Eigene Rufnummern</b>: Gehört eine Nummer nur einer Person, bekommt sie die Anrufe darauf. Die gemeinsame Nummer ohne Auswahl lassen.</li>
-      <li><b>Telefonbücher</b>: Hat die FRITZ!Box ein eigenes Telefonbuch je Person, gehen Anrufe der Kontakte daraus an diese Person.</li>
+      <li><b>Telefonbücher</b>: Hat die FRITZ!Box ein eigenes Telefonbuch je Person (z. B. deren synchronisierte Google-Kontakte), gehen Anrufe von Kontakten, die nur dort stehen, an diese Person. Ein Telefonbuch ohne Auswahl gilt als gemeinsam.</li>
       <li><b>Telefone</b>: Gehört ein Mobilteil einer Person, merkt sich die Integration, wer mit welcher Nummer gesprochen hat – spätere verpasste Anrufe dieser Nummer gehen an diese Person.</li>
       <li>Alles, was sich so nicht ableiten lässt, bekommen alle mit „bekommt Unklares“.</li></ul>`)
       + this._erkl("ei-verbindung", "Verbindung zur FRITZ!Box", `<ul>

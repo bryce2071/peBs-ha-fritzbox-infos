@@ -99,12 +99,11 @@ class FritzZugang:
                 self._fc = None
                 raise FritzFehler(_fehlertext(err)) from err
 
-    def anrufliste(self, anzahl: int = 60, tage: int | None = None) -> str:
+    def anrufliste(self, anzahl: int = 60) -> str:
         url = self._aktion(ONTEL, "GetCallList").get("NewCallListURL")
         if not url:
             raise FritzFehler("Die FRITZ!Box liefert keine Anrufliste.")
-        url += f"&days={int(tage)}" if tage else f"&max={int(anzahl)}"
-        return self._holen(url)
+        return self._holen(f"{url}&max={int(anzahl)}")
 
     def eigene_nummern(self) -> str:
         return str(self._aktion(VOIP, "X_AVM-DE_GetNumbers").get("NewNumberList") or "")

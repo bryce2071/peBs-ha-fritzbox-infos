@@ -22,7 +22,7 @@ from .const import (
     ABFRAGE_MIT_MONITOR,
     AKTION_PRAEFIX,
     ANRUFLISTE_ANZAHL,
-    ANRUFLISTE_TAGE_START,
+    ANRUFLISTE_NACH_PAUSE,
     ASSISTENT_DOMAIN,
     DIENST_AKTUALISIEREN,
     DIENST_ASSISTENT_ENTSCHEIDEN,
@@ -71,6 +71,7 @@ def _leer() -> dict[str, Any]:
         "eigene_nummern": [],
         "geraete": [],
         "basis": False,
+        "basis_zeit": None,
         "fritz_auto": "",
         "protokoll": [],
         "letzter_abruf": None,
@@ -115,6 +116,12 @@ class FritzKern:
         for k, v in logik.STANDARD.items():
             e.setdefault(k, copy.deepcopy(v))
         e["melden"] = {**logik.STANDARD["melden"], **(e.get("melden") or {})}
+        if self.daten.get("version") == "1.0.0":
+            # 1.0.0 holte beim ersten Abruf nur drei Tage – Anrufliste und Rückrufe neu aufbauen
+            behalten = {k: self.daten[k] for k in ("einstellungen", "regeln", "verlauf")}
+            self.daten = {**_leer(), **behalten}
+        if self.daten.get("basis") and not self.daten.get("basis_zeit"):
+            self.daten["basis_zeit"] = self.daten.get("letzter_abruf") or logik.iso(self._jetzt())
         self.daten["version"] = VERSION
         self._ansicht_bauen()
 
@@ -305,10 +312,10 @@ class FritzKern:
         if stammdaten or self._naechste_stammdaten is None or jetzt >= self._naechste_stammdaten:
             await self._stammdaten(zugang, jetzt)
         letzter = logik.zeit(self.daten.get("letzter_abruf"))
-        tage = ANRUFLISTE_TAGE_START if (not self.daten["basis"] or letzter is None
-                                         or jetzt - letzter > timedelta(hours=2)) else None
+        pause = self.daten["basis"] and (letzter is None or jetzt - letzter > timedelta(hours=2))
+        anzahl = ANRUFLISTE_NACH_PAUSE if pause else ANRUFLISTE_ANZAHL
         try:
-            xml = await self.hass.async_add_executor_job(zugang.anrufliste, ANRUFLISTE_ANZAHL, tage)
+            xml = await self.hass.async_add_executor_job(zugang.anrufliste, anzahl)
             anrufe = logik.anrufliste_lesen(xml, self._zone())
         except (FritzFehler, ValueError) as err:
             self._status_fehler("fritz", str(err))
@@ -319,19 +326,25 @@ class FritzKern:
         self.daten["letzter_abruf"] = logik.iso(jetzt)
         bekannt = set(self.daten["verarbeitet"])
         neue = [a for a in anrufe if a["schluessel"] not in bekannt]
+        basis = logik.zeit(self.daten.get("basis_zeit"))
+        if self.daten["basis"] and basis is not None:
+            # Anrufe von vor dem ersten Abruf, die damals nicht in der Liste waren: nur in die Anrufliste
+            grenze = logik.iso(basis - timedelta(minutes=10)) or ""
+            historie = [a for a in neue if (a.get("zeit") or "") < grenze]
+            if historie:
+                schluessel = {a["schluessel"] for a in historie}
+                self._in_liste(historie)
+                self.daten["verarbeitet"] = (self.daten["verarbeitet"] + sorted(schluessel))[-2000:]
+                neue = [a for a in neue if a["schluessel"] not in schluessel]
         geaendert = bool(neue)
         if neue:
-            vorhanden = {a["schluessel"] for a in self.daten["anrufe"]}
-            self.daten["anrufe"] = sorted([*self.daten["anrufe"], *[a for a in neue if a["schluessel"] not in vorhanden]],
-                                          key=lambda a: (a.get("zeit") or "", a.get("id") or 0), reverse=True)
-            geraete = set(self.daten["geraete"])
-            geraete |= {a["geraet"] for a in neue if a.get("geraet") and a.get("art") != "ab"}  # ohne Anrufbeantworter
-            self.daten["geraete"] = sorted(geraete)[:40]
+            self._in_liste(neue)
         idx = self.daten.get("tb_index") or {}
         tb_namen = {str(b["id"]): b["name"] for b in self.daten.get("telefonbuecher") or []}
         if not self.daten["basis"]:
             anzahl = logik.erster_import(self.daten, anrufe, jetzt, idx, tb_namen)
             self.daten["basis"] = True
+            self.daten["basis_zeit"] = logik.iso(jetzt)
             self._protokoll(jetzt, "", "start", True, f"Erster Abruf: {len(anrufe)} Anrufe gelesen, "
                                                       f"{anzahl} offene Rückrufe still übernommen")
             auftraege: list[dict[str, Any]] = []
@@ -353,6 +366,14 @@ class FritzKern:
         if geaendert or ansage:
             self._letzte_ansage = jetzt
             self._fertig(speichern=geaendert)
+
+    def _in_liste(self, anrufe: list[dict[str, Any]]) -> None:
+        vorhanden = {a["schluessel"] for a in self.daten["anrufe"]}
+        self.daten["anrufe"] = sorted([*self.daten["anrufe"], *[a for a in anrufe if a["schluessel"] not in vorhanden]],
+                                      key=lambda a: (a.get("zeit") or "", a.get("id") or 0), reverse=True)
+        geraete = set(self.daten["geraete"])
+        geraete |= {a["geraet"] for a in anrufe if a.get("geraet") and a.get("art") != "ab"}  # ohne Anrufbeantworter
+        self.daten["geraete"] = sorted(geraete)[:40]
 
     async def _stammdaten(self, zugang: FritzZugang, jetzt: datetime) -> None:
         self._naechste_stammdaten = jetzt + timedelta(seconds=STAMMDATEN_ABSTAND)
@@ -669,6 +690,7 @@ class FritzKern:
                 raise ServiceValidationError(" ".join(fehler))
             alt = self.e
             self.daten["einstellungen"] = neu
+            self._ohne_person_zuordnen()
             neue_box = neu.get("fritz_eintrag") != alt.get("fritz_eintrag")
             if neue_box:
                 self.zugang = None
@@ -678,6 +700,19 @@ class FritzKern:
         if neue_box:
             self.hass.async_create_task(self.abrufen(stammdaten=True))
         return {"ok": True, "einstellungen": self.e}
+
+    def _ohne_person_zuordnen(self) -> None:
+        """Offene Rückrufe, die noch niemandem gehören (z. B. vor dem Eintragen der Personen übernommen), still
+        zuordnen – ohne Meldung."""
+        idx = self.daten.get("tb_index") or {}
+        tb_namen = {str(b["id"]): b["name"] for b in self.daten.get("telefonbuecher") or []}
+        aktiv = {p["id"] for p in self.e.get("personen") or [] if p.get("aktiv", True)}
+        for r in logik.offene(self.daten["rueckrufe"]):
+            if set(r.get("fuer") or []) & aktiv:
+                continue
+            a = {"norm": r.get("norm"), "eigene": r.get("eigene"), "name": r.get("name"), "art": r.get("art")}
+            zu = logik.zuordnen(a, self.e, self.daten["regeln"], idx, tb_namen, self.daten["verlauf"])
+            r["fuer"], r["quelle"], r["grund"] = zu["fuer"], zu["quelle"], zu["grund"]
 
     async def _regel(self, d: dict[str, Any]) -> dict[str, Any]:
         async with self._sperre:

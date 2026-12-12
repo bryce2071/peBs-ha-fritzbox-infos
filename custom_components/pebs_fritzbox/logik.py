@@ -2,7 +2,7 @@
 
 - Anrufliste, Telefonbücher, eigene Nummern und Zeilen des Anrufmonitors der FRITZ!Box lesen
 - Nummern vergleichen und anzeigen
-- Anrufe der passenden Person zuordnen (Regel → angerufene Nummer → Telefonbuch → Verlauf → Name → an alle)
+- Anrufe der passenden Person zuordnen (Regel → angerufene Nummer → Name → Verlauf → Telefonbuch → an alle)
 - Rückrufe führen (neu, wiederholt, automatisch erledigt), Erinnerungen und Ruhezeit
 - Texte der Meldungen, Einträge für den peBs Assistent, Einstellungen prüfen
 """
@@ -194,6 +194,8 @@ def nummer_anzeige(roh: Any) -> str:
         return ""
     if n.startswith("00"):
         return "+" + n[2:]
+    if not n.startswith("0") and len(n) >= 9:
+        n = "0" + n  # die FRITZ!Box nennt eigene Nummern oft ohne die 0 der Vorwahl
     if re.match(r"^01[5-7]\d", n):
         return f"{n[:4]} {n[4:]}"
     return n
@@ -435,27 +437,6 @@ def zuordnen(anruf: dict[str, Any], e: dict[str, Any], regeln: list[dict[str, An
                     return {"fuer": ids, "quelle": "nummer",
                             "grund": f"Angerufen auf {nummer_anzeige(nummer)} – die Nummer von {wer(ids)}."}
                 break
-    if norm:
-        treffer = im_telefonbuch(tb_index, norm)
-        ids_tb: set[str] = set()
-        buecher: list[str] = []
-        for buch, _name in treffer:
-            pids = set((e.get("telefonbuecher") or {}).get(str(buch)) or []) & alle
-            if pids:
-                ids_tb |= pids
-                buecher.append(tb_namen.get(str(buch)) or f"Telefonbuch {buch}")
-        if ids_tb and ids_tb != alle:
-            ids = sortiert(ids_tb)
-            return {"fuer": ids, "quelle": "telefonbuch",
-                    "grund": f"Steht im Telefonbuch „{namen_text(list(dict.fromkeys(buecher)))}“ ({wer(ids)})."}
-        v = verlauf.get(norm) or {}
-        zahlen = {pid: int(n) for pid, n in (v.get("personen") or {}).items() if pid in alle and int(n or 0) > 0}
-        if zahlen:
-            beste = max(zahlen.values())
-            ids = sortiert({pid for pid, n in zahlen.items() if n == beste})
-            if len(ids) == 1:
-                return {"fuer": ids, "quelle": "verlauf",
-                        "grund": f"{wer(ids)} hat mit dieser Nummer schon telefoniert ({beste}×)."}
     name = anruf.get("name") or ""
     if name:
         for p in aktive:
@@ -464,7 +445,30 @@ def zuordnen(anruf: dict[str, Any], e: dict[str, Any], regeln: list[dict[str, An
                     ids = [p["id"]]
                     if set(ids) != alle:
                         return {"fuer": ids, "quelle": "name", "grund": f"Der Name „{name}“ enthält „{w}“."}
+    if norm:
+        v = verlauf.get(norm) or {}
+        zahlen = {pid: int(n) for pid, n in (v.get("personen") or {}).items() if pid in alle and int(n or 0) > 0}
+        if zahlen:
+            beste = max(zahlen.values())
+            ids = sortiert({pid for pid, n in zahlen.items() if n == beste})
+            if len(ids) == 1:
+                return {"fuer": ids, "quelle": "verlauf",
+                        "grund": f"{wer(ids)} hat mit dieser Nummer schon telefoniert ({beste}×)."}
+        treffer = im_telefonbuch(tb_index, norm)
+        ids_tb: set[str] = set()
+        buecher: list[str] = []
+        for buch, _name in treffer:
+            pids = set((e.get("telefonbuecher") or {}).get(str(buch)) or []) & alle
+            ids_tb |= pids or alle  # ein Telefonbuch ohne Person ist gemeinsam
+            if pids:
+                buecher.append(tb_namen.get(str(buch)) or f"Telefonbuch {buch}")
+        if ids_tb and ids_tb != alle:
+            ids = sortiert(ids_tb)
+            return {"fuer": ids, "quelle": "telefonbuch",
+                    "grund": f"Steht nur im Telefonbuch „{namen_text(list(dict.fromkeys(buecher)))}“ ({wer(ids)})."}
     fuer = [p["id"] for p in aktive if p.get("rueckfall", True)] or reihe
+    if not fuer:
+        return {"fuer": [], "quelle": "rueckfall", "grund": "Noch niemand für Meldungen eingetragen."}
     viele = "beide" if len(fuer) == 2 else ("alle" if len(fuer) > 2 else wer(fuer))
     return {"fuer": fuer, "quelle": "rueckfall", "grund": f"Nicht ableitbar – deshalb an {viele}."}
 

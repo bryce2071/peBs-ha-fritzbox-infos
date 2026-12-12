@@ -44,8 +44,8 @@ class Box:
     def gleich(self, *werte: Any) -> bool:
         return werte == (self.host, self.port, self.benutzer, self.kennwort, self.ssl)
 
-    def anrufliste(self, anzahl: int = 60, tage: int | None = None) -> str:
-        Box.abrufe.append((anzahl, tage))
+    def anrufliste(self, anzahl: int = 60) -> str:
+        Box.abrufe.append(anzahl)
         if Box.fehler:
             raise Box.fehler
         return Box.liste
@@ -167,7 +167,7 @@ async def test_ablauf_meldungen_und_knoepfe(hass):
     alt = anruf(1, 2, datum(12, 8, 0), gegen=OMA, name="Oma")
     await _abruf(kern, anrufliste(alt), 12, 11, 0)
     assert Monitor.gestartet == ["192.168.178.1"]
-    assert kern.daten["basis"] and Box.abrufe[-1] == (60, 3)
+    assert kern.daten["basis"] and Box.abrufe[-1] == 60 and kern.daten["basis_zeit"] == zeit(12, 11, 0).isoformat()
     assert hass.services.von("notify") == []
     assert [r["name"] for r in kern.ansicht["offen"]] == ["Oma"]
     assert kern.ansicht["status"]["fritz"]["eintrag"] == "fbb_tools" and kern.ansicht["status"]["fritz"]["fehler"] == ""
@@ -177,7 +177,7 @@ async def test_ablauf_meldungen_und_knoepfe(hass):
     # Neuer verpasster Anruf auf der gemeinsamen Nummer von einem Unbekannten → an beide
     neu = anruf(2, 2, datum(12, 11, 30), gegen=FREMD)
     await _abruf(kern, anrufliste(neu, alt), 12, 11, 31)
-    assert Box.abrufe[-1] == (60, None)
+    assert Box.abrufe[-1] == 60
     a = hass.services.von("notify", "mobile_app_handy_anna")
     b = hass.services.von("notify", "mobile_app_handy_bert")
     assert len(a) == 1 and len(b) == 1
@@ -351,3 +351,41 @@ async def test_beispiel_ansicht_fuer_karte(hass):
     ziel = Path(__file__).parent / "beispiele" / "ansicht.json"
     ziel.parent.mkdir(exist_ok=True)
     ziel.write_text(json.dumps(a, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_alte_anrufe_und_wechsel_von_1_0_0(hass):
+    kern = await _einrichten(hass)
+    await _abruf(kern, anrufliste(anruf(2, 2, datum(12, 10, 0), gegen=MAX)), 12, 11, 0)
+    vorher = len(kern.daten["rueckrufe"])
+    # Später steht in der Liste auch ein älterer Anruf, der beim ersten Abruf nicht dabei war: nur Anrufliste
+    await _abruf(kern, anrufliste(anruf(3, 2, datum(12, 11, 30), gegen=OMA), anruf(2, 2, datum(12, 10, 0), gegen=MAX),
+                                  anruf(1, 2, datum(5, 9, 0), gegen=FREMD)), 12, 11, 31)
+    assert len(kern.daten["rueckrufe"]) == vorher + 1  # nur der neue von Oma
+    alt = next(a for a in kern.ansicht["anrufe"] if a["id"] == 1)
+    assert alt["rueckruf"] is None  # steht in der Anrufliste, aber ohne Rückruf
+    assert not [x for x in hass.bus.gefeuert if x[0] == "pebs_fritzbox_anruf" and x[1]["nummer"] == "0152 9998877"]
+    # Nach einer langen Pause werden mehr Einträge geholt
+    _uhr(12, 15, 0)
+    kern._naechster_abruf = None  # noqa: SLF001
+    await kern._takt()  # noqa: SLF001
+    assert Box.abrufe[-1] == 150
+    # Daten aus 1.0.0: Anrufliste und Rückrufe neu aufbauen, Einstellungen behalten
+    gespeichert = kern.daten | {"version": "1.0.0"}
+    hass.speicher["pebs_fritzbox.daten"] = gespeichert
+    await kern.async_laden()
+    assert kern.daten["rueckrufe"] == [] and kern.daten["basis"] is False
+    assert [p["id"] for p in kern.e["personen"]] == ["anna", "bert"] and kern.daten["version"] == "1.0.1"
+
+
+@pytest.mark.asyncio
+async def test_rueckrufe_ohne_person_werden_zugeordnet(hass):
+    kern = await _einrichten(hass)
+    await _dienst(hass, "einstellungen", {"personen": []})
+    await _abruf(kern, anrufliste(anruf(1, 2, datum(12, 10, 0), gegen=MAX, name="Max Muster")), 12, 11, 0)
+    r = kern.ansicht["offen"][0]
+    assert r["fuer"] == [] and r["grund"] == "Noch niemand für Meldungen eingetragen."
+    await _dienst(hass, "einstellungen", {"personen": personen()})
+    r = kern.ansicht["offen"][0]
+    assert r["fuer"] == ["bert"] and r["quelle"] == "telefonbuch"
+    assert hass.services.von("notify") == []  # still – keine Meldung für schon übernommene

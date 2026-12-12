@@ -36,8 +36,10 @@ def daten(**einstellungen) -> dict:
 
 
 IDX = logik.telefonbuch_index([
-    {"id": "0", "name": "Telefonbuch", "kontakte": [{"name": "Oma", "nummern": ["555123"]}]},
-    {"id": "1", "name": "Arbeit B", "kontakte": [{"name": "Max Muster", "nummern": [MAX]}]},
+    {"id": "0", "name": "Telefonbuch", "kontakte": [{"name": "Oma", "nummern": ["555123"]},
+                                                     {"name": "Tante", "nummern": ["0711999555"]}]},
+    {"id": "1", "name": "Arbeit B", "kontakte": [{"name": "Max Muster", "nummern": [MAX]},
+                                                  {"name": "Tante", "nummern": ["0711999555"]}]},
 ])
 TB_NAMEN = {"0": "Telefonbuch", "1": "Arbeit B"}
 
@@ -62,6 +64,8 @@ def test_nummern():
     assert logik.nummer_art("") == "unbekannt"
     assert logik.nummer_anzeige(MAX) == "0170 1110001"
     assert logik.nummer_anzeige("00431234567") == "+431234567"
+    assert logik.nummer_anzeige("711999000") == "0711999000"  # eigene Nummer ohne die 0 der Vorwahl
+    assert logik.nummer_anzeige("999000") == "999000"
     assert logik.whatsapp_nummer("0170 1110001") == "491701110001"
     assert logik.whatsapp_nummer("+49 170 1110001") == "491701110001"
     assert logik.whatsapp_nummer("12") == ""
@@ -141,6 +145,11 @@ def test_zuordnen_reihenfolge():
     # Telefonbuch „Arbeit B“
     z = logik.zuordnen(_a(norm=MAX, name="Max Muster"), e, [], IDX, TB_NAMEN, {})
     assert z["fuer"] == ["bert"] and z["quelle"] == "telefonbuch" and "Arbeit B" in z["grund"]
+    # steht auch im gemeinsamen Telefonbuch → zählt nicht
+    assert logik.zuordnen(_a(norm="0711999555", name="Tante"), e, [], IDX, TB_NAMEN, {})["quelle"] == "rueckfall"
+    # Stichwort im Namen geht vor dem Telefonbuch
+    z = logik.zuordnen(_a(norm=MAX, name="Annas Chef"), e, [], IDX, TB_NAMEN, {})
+    assert z["fuer"] == ["anna"] and z["quelle"] == "name"
     # Verlauf
     verlauf = {FREMD: {"personen": {"anna": 2, "bert": 1}}}
     z = logik.zuordnen(_a(), e, [], IDX, TB_NAMEN, verlauf)
@@ -160,6 +169,9 @@ def test_zuordnen_reihenfolge():
     e3 = copy.deepcopy(e)
     e3["personen"][1]["rueckfall"] = False
     assert logik.zuordnen(_a(), e3, [], IDX, TB_NAMEN, {})["fuer"] == ["anna"]
+    # niemand eingetragen
+    z = logik.zuordnen(_a(), {**e, "personen": []}, [], IDX, TB_NAMEN, {})
+    assert z == {"fuer": [], "quelle": "rueckfall", "grund": "Noch niemand für Meldungen eingetragen."}
 
 
 def test_verlauf_lernen():

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_fritzbox"
 NAME = "peBs FRITZ!Box-Infos"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 SPEICHER_SCHLUESSEL = "pebs_fritzbox.daten"
 SPEICHER_VERSION = 1
@@ -48,5 +48,5 @@ STAMMDATEN_ABSTAND = 6 * 3600  # Telefonbücher und eigene Nummern
 FEHLER_ABSTAND = 120
 MONITOR_NEUVERSUCH = 300
 ANRUFLISTE_ANZAHL = 60
-ANRUFLISTE_TAGE_START = 3  # beim Start nach längerer Pause mehr holen
+ANRUFLISTE_NACH_PAUSE = 150  # nach einer Pause (Neustart nach Stunden) mehr Einträge holen
 SPAETER_STUNDEN = 2  # „Später erinnern“
