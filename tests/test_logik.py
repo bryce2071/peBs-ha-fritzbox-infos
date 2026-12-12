@@ -391,3 +391,10 @@ def test_aufnahme_fuer_browser():
     assert logik.wav_fuer_browser(pcm) == (pcm, "WAV Format 1, 16 Bit, 8000 Hz")
     roh, art = logik.wav_fuer_browser(bytes([0xD5] * 10))
     assert roh[:4] == b"RIFF" and "ohne Kopf" in art
+    # Dauer aus dem Kopf: 16 kHz, 16 Bit = 32000 Bytes je Sekunde; A-law 8 kHz wird zu 16000 Bytes je Sekunde
+    import struct as st
+    fmt = st.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
+    breit = b"RIFF" + st.pack("<I", 36 + 64000) + b"WAVE" + b"fmt " + st.pack("<I", 16) + fmt + b"data" + st.pack("<I", 64000) + bytes(64000)
+    assert logik.wav_dauer(breit) == 2.0
+    assert logik.wav_dauer(logik.wav_fuer_browser(alaw_wav(bytes(8000)))[0]) == 1.0
+    assert logik.wav_dauer(b"kein wav") is None

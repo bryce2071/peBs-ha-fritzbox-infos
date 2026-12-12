@@ -479,7 +479,7 @@ class FritzKern:
                 roh = await self.hass.async_add_executor_job(zugang.ab_datei, probe["pfad"])
                 wav, art = await self.hass.async_add_executor_job(logik.wav_fuer_browser, roh)
                 test = {"ergebnis": "ok", "bytes": len(roh), "anfang": roh[:4].hex(), "riff": roh[:4] == b"RIFF",
-                        "format": art, "wav_bytes": len(wav), "dauer_s": round(max(0, len(wav) - 44) / 16000, 1)}
+                        "format": art, "wav_bytes": len(wav), "dauer_s": logik.wav_dauer(wav)}
             except (FritzFehler, ValueError) as err:
                 test = {"ergebnis": "fehler", "fehler": str(err)}
         return {

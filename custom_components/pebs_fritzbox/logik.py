@@ -528,6 +528,23 @@ def wav_fuer_browser(daten: bytes) -> tuple[bytes, str]:
     return _wav(g711(daten, _ALAW), 8000), "ohne Kopf → als A-law 8 kHz gelesen"
 
 
+def wav_dauer(daten: bytes) -> float | None:
+    """Dauer einer WAV-Datei in Sekunden (Größe der Daten / Bytes je Sekunde aus dem Kopf), sonst None."""
+    import struct  # noqa: PLC0415
+
+    if daten[:4] != b"RIFF" or daten[8:12] != b"WAVE":
+        return None
+    pos, je_s = 12, 0
+    while pos + 8 <= len(daten):
+        kennung, groesse = daten[pos:pos + 4], struct.unpack("<I", daten[pos + 4:pos + 8])[0]
+        if kennung == b"fmt " and groesse >= 16:
+            je_s = struct.unpack("<I", daten[pos + 16:pos + 20])[0]
+        elif kennung == b"data":
+            return round(min(groesse, len(daten) - pos - 8) / je_s, 1) if je_s else None
+        pos += 8 + groesse + (groesse & 1)
+    return None
+
+
 # ---------------------------------------------------------------- Zuordnung
 
 
