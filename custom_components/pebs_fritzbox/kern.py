@@ -462,6 +462,41 @@ class FritzKern:
                 _LOGGER.debug("%s: Nachricht %s nicht als gehört markiert: %s", NAME, schluessel, err)
         return wav
 
+    async def async_diagnose(self) -> dict[str, Any]:
+        """Für „Diagnose herunterladen“: Stand ohne Namen, Rufnummern und Adressen – dazu ein Ladeversuch einer schon
+        abgehörten Aufnahme des Anrufbeantworters (sie wird dabei nicht verändert und nicht gemerkt)."""
+        e = self.e
+        nachrichten = self.ab.get("nachrichten") or []
+        test: dict[str, Any]
+        probe = next((n for n in nachrichten if not n.get("neu") and n.get("pfad")), None)
+        zugang = self.zugang or await self._zugang()
+        if probe is None:
+            test = {"ergebnis": "keine abgehörte Nachricht zum Testen"}
+        elif zugang is None:
+            test = {"ergebnis": "keine Verbindung zur FRITZ!Box"}
+        else:
+            try:
+                roh = await self.hass.async_add_executor_job(zugang.ab_datei, probe["pfad"])
+                wav, art = await self.hass.async_add_executor_job(logik.wav_fuer_browser, roh)
+                test = {"ergebnis": "ok", "bytes": len(roh), "anfang": roh[:4].hex(), "riff": roh[:4] == b"RIFF",
+                        "format": art, "wav_bytes": len(wav), "dauer_s": round(max(0, len(wav) - 44) / 16000, 1)}
+            except (FritzFehler, ValueError) as err:
+                test = {"ergebnis": "fehler", "fehler": str(err)}
+        return {
+            "version": VERSION,
+            "fritz": {"ok": bool((self.status.get("fritz") or {}).get("ok")), "fehler": (self.status.get("fritz") or {}).get("fehler") or "",
+                      "modell": self.status.get("modell"), "firmware": self.status.get("firmware"), "ssl": bool(getattr(zugang, "ssl", False)),
+                      "port": getattr(zugang, "port", None)},
+            "monitor": {"an": bool(e.get("monitor")), **{k: v for k, v in self.monitor_stand.items() if k != "seit"}},
+            "anzahl": {"anrufe": len(self.daten.get("anrufe") or []), "rueckrufe_offen": len(logik.offene(self.daten.get("rueckrufe") or [])),
+                       "telefonbuecher": len(self.daten.get("telefonbuecher") or []), "eigene_nummern": len(self.daten.get("eigene_nummern") or []),
+                       "personen": len(e.get("personen") or []), "regeln": len(self.daten.get("regeln") or [])},
+            "melden": e.get("melden"),
+            "anrufbeantworter": {"tams": [{k: t.get(k) for k in ("index", "an", "anzeigen")} for t in self.ab.get("tams") or []],
+                                 "nachrichten": len(nachrichten), "neu": sum(1 for n in nachrichten if n.get("neu")),
+                                 "fehler": self.ab.get("fehler") or "", "format": self.ab.get("format") or "", "aufnahme_test": test},
+        }
+
     async def _ab_dienst(self, d: dict[str, Any]) -> dict[str, Any]:
         aktion = str(d.get("aktion") or "aktualisieren")
         zugang = self.zugang or await self._zugang()

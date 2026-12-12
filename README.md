@@ -70,6 +70,8 @@ Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung ü
 - Ereignisse `pebs_fritzbox_anruf` (jeder neue Eintrag der Anrufliste, mit `fuer`) und `pebs_fritzbox_klingelt`
 - Aufnahme einer Nachricht: `GET /api/pebs_fritzbox/ab/<anrufbeantworter>/<nachricht>` (angemeldet oder mit
   `auth/sign_path` signiert) liefert WAV
+- **Diagnose herunterladen** (Geräte & Dienste → peBs FRITZ!Box-Infos): Stand ohne Namen und Rufnummern, dazu ein
+  Ladeversuch einer schon abgehörten Aufnahme (Format, Größe) – die Nachricht bleibt dabei unverändert
 
 | Dienst | Zweck |
 |---|---|

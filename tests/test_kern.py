@@ -463,3 +463,45 @@ async def test_anrufbeantworter_abspielen_und_loeschen(hass):
     await _dienst(hass, "anrufbeantworter", {"aktion": "aktualisieren"})
     r = await _dienst(hass, "anrufbeantworter", {"aktion": "abgehoerte_loeschen"})
     assert ("loeschen", 0, 4) in Box.ab_aufrufe and ("loeschen", 0, 5) not in Box.ab_aufrufe
+
+
+@pytest.mark.asyncio
+async def test_diagnose_ohne_persoenliche_daten(hass):
+    import json
+
+    from custom_components.pebs_fritzbox import diagnostics
+
+    kern = await _einrichten(hass)
+    eintrag = next(x for x in hass.config_entries.liste if x.domain == DOMAIN)
+    # ohne abgehörte Nachricht: nichts zu testen
+    Box.ab = ab_nachrichten_xml(ab_nachricht(3, datum(12, 11, 20), MAX, name="Max Muster"))
+    await _abruf(kern, anrufliste(), 12, 11, 30)
+    await _dienst(hass, "anrufbeantworter", {"aktion": "aktualisieren"})
+    d = await diagnostics.async_get_config_entry_diagnostics(hass, eintrag)
+    assert d["anrufbeantworter"]["aufnahme_test"] == {"ergebnis": "keine abgehörte Nachricht zum Testen"}
+    # mit abgehörter Nachricht: laden und umwandeln, ohne sie zu verändern
+    Box.ab = ab_nachrichten_xml(ab_nachricht(3, datum(12, 11, 20), MAX, name="Max Muster"),
+                                ab_nachricht(1, datum(11, 18, 0), OMA, name="Oma", neu=False))
+    await _dienst(hass, "anrufbeantworter", {"aktion": "aktualisieren"})
+    Box.ab_aufrufe = []
+    d = await diagnostics.async_get_config_entry_diagnostics(hass, eintrag)
+    test = d["anrufbeantworter"]["aufnahme_test"]
+    assert test["ergebnis"] == "ok" and test["riff"] and test["format"] == "A-law 8000 Hz → PCM" and test["bytes"] > 44
+    assert [x[0] for x in Box.ab_aufrufe] == ["datei"]  # nicht als gehört markiert
+    assert d["anrufbeantworter"]["nachrichten"] == 2 and d["anrufbeantworter"]["neu"] == 1
+    assert d["version"] and d["anzahl"]["personen"] == 2
+    text = json.dumps(d, ensure_ascii=False)
+    for geheim in ("Max", "Oma", "Anna", "Bert", "0170", "0711", "example.org", "192.168."):
+        assert geheim not in text, geheim
+    # Fehler der Box landen als Text in der Diagnose
+    alt = Box.ab_datei
+
+    def kaputt(self, pfad):
+        raise FritzFehler("Sitzung abgelaufen")
+
+    Box.ab_datei = kaputt
+    try:
+        d = await diagnostics.async_get_config_entry_diagnostics(hass, eintrag)
+    finally:
+        Box.ab_datei = alt
+    assert d["anrufbeantworter"]["aufnahme_test"] == {"ergebnis": "fehler", "fehler": "Sitzung abgelaufen"}
