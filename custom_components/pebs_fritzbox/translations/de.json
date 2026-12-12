@@ -1,0 +1,266 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs FRITZ!Box-Infos",
+        "description": "Holt die Anrufliste deiner FRITZ!Box und erinnert die passende Person an verpasste Anrufe – per App, WhatsApp, E-Mail und im peBs Assistent. Der Zugang zur FRITZ!Box kommt aus der Integration FRITZ!Box Tools. Personen, Kanäle und Zuordnung stellst du danach in der Karte ein."
+      }
+    },
+    "abort": {
+      "already_configured": "peBs FRITZ!Box-Infos ist schon eingerichtet.",
+      "keine_fritzbox": "Bitte zuerst die Integration FRITZ!Box Tools einrichten – deren Zugang wird mitbenutzt."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "offene_rueckrufe": {
+        "name": "Offene Rückrufe"
+      },
+      "letzter_anruf": {
+        "name": "Letzter Anruf"
+      }
+    },
+    "todo": {
+      "rueckrufe": {
+        "name": "Rückrufe"
+      }
+    }
+  },
+  "selector": {
+    "rueckruf_aktion": {
+      "options": {
+        "erledigt": "Erledigt",
+        "ignorieren": "Kein Rückruf nötig",
+        "wieder_oeffnen": "Wieder öffnen",
+        "uebernehmen": "Übernehmen (Person)",
+        "immer": "Immer an diese Person",
+        "zuordnen": "Zuordnen (Personen)",
+        "spaeter": "Später erinnern",
+        "sperren": "Nummer nie mehr melden",
+        "notiz": "Notiz"
+      }
+    },
+    "kanal": {
+      "options": {
+        "alle": "Alle Kanäle",
+        "app": "Home-Assistant-App",
+        "whatsapp": "WhatsApp",
+        "mail": "E-Mail"
+      }
+    }
+  },
+  "services": {
+    "aktualisieren": {
+      "name": "Aktualisieren",
+      "description": "Anrufliste jetzt von der FRITZ!Box holen (sonst nach jedem Auflegen und regelmäßig).",
+      "fields": {
+        "stammdaten": {
+          "name": "Telefonbücher und Nummern",
+          "description": "Auch Telefonbücher und eigene Rufnummern neu lesen."
+        }
+      }
+    },
+    "daten": {
+      "name": "Daten",
+      "description": "Alles für die Karte: offene Rückrufe, Anrufliste, Einstellungen, Stand."
+    },
+    "einstellungen": {
+      "name": "Einstellungen",
+      "description": "Personen mit ihren Kanälen, Zuordnung, Erinnerungen und Ruhezeit ändern. Nur übergebene Teile ändern sich.",
+      "fields": {
+        "personen": {
+          "name": "Personen",
+          "description": "Liste der Personen mit Geräten der App, WhatsApp-Nummer, E-Mail-Adresse und Schaltern."
+        },
+        "nummern": {
+          "name": "Eigene Nummern",
+          "description": "Eigene Rufnummer → Personen, denen sie gehört."
+        },
+        "telefonbuecher": {
+          "name": "Telefonbücher",
+          "description": "Telefonbuch der FRITZ!Box → Personen."
+        },
+        "geraete": {
+          "name": "Telefone",
+          "description": "Telefon der FRITZ!Box → Person (für frühere Gespräche)."
+        },
+        "melden": {
+          "name": "Was melden",
+          "description": "verpasst, ab, abgewiesen, angenommen, anonym – jeweils an oder aus."
+        },
+        "erinnern_nach_min": {
+          "name": "Erinnern nach",
+          "description": "So viele Minuten nach der Meldung erinnern, wenn noch offen (0 = nie)."
+        },
+        "erinnern_max": {
+          "name": "Höchstens Erinnerungen",
+          "description": "So oft wird höchstens erinnert."
+        },
+        "ruhe_an": {
+          "name": "Ruhezeit",
+          "description": "In der Ruhezeit keine Meldungen – sie kommen danach."
+        },
+        "ruhe_von": {
+          "name": "Ruhezeit von",
+          "description": "Beginn der Ruhezeit."
+        },
+        "ruhe_bis": {
+          "name": "Ruhezeit bis",
+          "description": "Ende der Ruhezeit."
+        },
+        "auto_erledigt": {
+          "name": "Von selbst erledigt",
+          "description": "Rückruf erledigt, wenn über die FRITZ!Box zurückgerufen wurde oder die Nummer wieder anrief und jemand ranging."
+        },
+        "ablauf_tage": {
+          "name": "Offen lassen",
+          "description": "Nach so vielen Tagen ohne Rückruf aus der Liste nehmen (0 = nie)."
+        },
+        "assistent": {
+          "name": "Im peBs Assistent",
+          "description": "Offene Rückrufe im peBs Assistent unter Zu entscheiden zeigen."
+        },
+        "monitor": {
+          "name": "Anrufmonitor",
+          "description": "Anrufmonitor der FRITZ!Box nutzen (Meldung Sekunden nach dem Auflegen)."
+        },
+        "abfrage_s": {
+          "name": "Abfrage alle",
+          "description": "Ohne Anrufmonitor so oft die Anrufliste holen."
+        },
+        "mail_konto": {
+          "name": "E-Mail-Konto",
+          "description": "E-Mails mit dem Konto dieser IMAP-Integration verschicken."
+        },
+        "link": {
+          "name": "Seite der Karte",
+          "description": "Pfad der Dashboard-Seite, die ein Tipp auf die Meldung öffnet."
+        },
+        "fritz_eintrag": {
+          "name": "FRITZ!Box",
+          "description": "Eintrag von FRITZ!Box Tools (leer = automatisch)."
+        },
+        "erster_import_h": {
+          "name": "Erster Abruf",
+          "description": "Verpasste Anrufe so vieler Stunden beim ersten Abruf still übernehmen."
+        }
+      }
+    },
+    "rueckruf": {
+      "name": "Rückruf",
+      "description": "Rückruf abhaken, übernehmen, zuordnen, später erinnern, Notiz – oder die Nummer nie mehr melden.",
+      "fields": {
+        "id": {
+          "name": "Rückruf",
+          "description": "Kennung des Rückrufs."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "Was soll passieren?"
+        },
+        "person": {
+          "name": "Person",
+          "description": "Bei übernehmen und immer: wer."
+        },
+        "personen": {
+          "name": "Personen",
+          "description": "Bei zuordnen: für wen."
+        },
+        "stunden": {
+          "name": "Stunden",
+          "description": "Bei später: in wie vielen Stunden erinnern."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Bei notiz: der Text."
+        }
+      }
+    },
+    "regel": {
+      "name": "Regel für eine Nummer",
+      "description": "Anrufe einer Nummer immer bestimmten Personen melden, nie melden oder die Regel löschen (ohne Personen).",
+      "fields": {
+        "nummer": {
+          "name": "Nummer",
+          "description": "Rufnummer des Anrufers."
+        },
+        "personen": {
+          "name": "Personen",
+          "description": "Wer die Anrufe bekommt."
+        },
+        "ignorieren": {
+          "name": "Nie melden",
+          "description": "Anrufe dieser Nummer nicht melden."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name zur Erinnerung."
+        }
+      }
+    },
+    "test": {
+      "name": "Testmeldung",
+      "description": "Testmeldung an eine Person schicken – zeigt, ob App, WhatsApp und E-Mail ankommen.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Kennung der Person."
+        },
+        "kanal": {
+          "name": "Kanal",
+          "description": "Über welchen Weg."
+        }
+      }
+    },
+    "waehlen": {
+      "name": "Über die FRITZ!Box wählen",
+      "description": "Wählhilfe: die FRITZ!Box ruft dein Telefon an und wählt nach dem Abnehmen die Nummer.",
+      "fields": {
+        "nummer": {
+          "name": "Nummer",
+          "description": "Diese Nummer anrufen."
+        }
+      }
+    },
+    "assistent_offen": {
+      "name": "Für den peBs Assistent: offen",
+      "description": "Offene Rückrufe mit Aktionen für Zu entscheiden im peBs Assistent.",
+      "fields": {
+        "nur_anzahl": {
+          "name": "Nur Anzahl",
+          "description": "Nur die Zahl der offenen Rückrufe."
+        },
+        "mit_verworfen": {
+          "name": "Mit erledigten",
+          "description": "Auch erledigte der letzten Tage zum Wiederherstellen."
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Für den peBs Assistent: entscheiden",
+      "description": "Entscheidung aus dem peBs Assistent übernehmen.",
+      "fields": {
+        "gruppe": {
+          "name": "Gruppe",
+          "description": "Immer rueckrufe."
+        },
+        "id": {
+          "name": "Rückruf",
+          "description": "Kennung des Rückrufs."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "erledigt, person:<id>, spaeter, ignorieren, sperren oder wiederherstellen."
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Nicht genutzt."
+        },
+        "trotzdem": {
+          "name": "Trotzdem",
+          "description": "Nicht genutzt."
+        }
+      }
+    }
+  }
+}

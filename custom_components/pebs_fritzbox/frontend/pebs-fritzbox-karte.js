@@ -1,0 +1,2708 @@
+/* peBs FRITZ!Box-Infos – Karte
+ * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-fritzbox-karte
+ * Reiter: Rückrufe (offene Rückrufe mit Anrufen, Erledigt, Später, Zuordnen, Mache ich, Notiz, über die FRITZ!Box
+ * wählen; darunter die erledigten), Anrufliste (alle Anrufe der letzten 14 Tage mit Filter und Suche, je Anruf wer die
+ * Meldung bekommt und warum, Regeln für eine Nummer), Einstellungen (Personen mit App, WhatsApp, E-Mail und peBs
+ * Assistent, Zuordnung über eigene Nummern, Telefonbücher und Telefone, was gemeldet wird, Erinnerung, Ruhezeit,
+ * Verbindung, zuletzt gesendete Meldungen). Oben: „Es klingelt“ (Anrufmonitor) und der Stand der FRITZ!Box.
+ * Daten über den Websocket-Befehl pebs_fritzbox/daten, Änderungen über pebs_fritzbox/abonnieren, Aktionen über die
+ * Dienste aktualisieren, rueckruf, regel, einstellungen, test und waehlen. Jeder Reiter hat unten zugeklappte
+ * Erklärungen.
+ * Optionen: tab (rueckrufe | anrufe | einstellungen), titel.
+ */
+const VERSION = "1.0.0";
+const DOMAIN = "pebs_fritzbox";
+const HERKUNFT = "peBs FRITZ!Box-Infos";
+const TABS = [
+  ["rueckrufe", "Rückrufe", "mdi:phone-missed"],
+  ["anrufe", "Anrufliste", "mdi:phone-log"],
+  ["einstellungen", "Einstellungen", "mdi:cog-outline"],
+];
+const ART = {
+  verpasst: ["Verpasst", "mdi:phone-missed", "rot"],
+  ab: ["Anrufbeantworter", "mdi:voicemail", "orange"],
+  abgewiesen: ["Abgewiesen", "mdi:phone-cancel", "grau"],
+  angenommen: ["Angenommen", "mdi:phone-incoming", "gruen"],
+  ausgehend: ["Ausgehend", "mdi:phone-outgoing", "blau"],
+};
+const KANAL = { app: ["App", "mdi:cellphone"], whatsapp: ["WhatsApp", "mdi:whatsapp"], mail: ["E-Mail", "mdi:email-outline"], start: ["Start", "mdi:information-outline"] };
+const MELDEN = [
+  ["verpasst", "Verpasste Anrufe", "Rückruf mit Erinnerung"],
+  ["ab", "Anrufe beim Anrufbeantworter", "Rückruf mit Erinnerung – mit Hinweis, ob jemand draufgesprochen hat"],
+  ["abgewiesen", "Abgewiesene Anrufe", "von der FRITZ!Box gesperrt oder abgelehnt – meist Werbung"],
+  ["anonym", "Unterdrückte Nummern", "nur eine Info, ein Rückruf ist nicht möglich"],
+  ["angenommen", "Angenommene Anrufe", "nur eine Info an die zugeordnete Person"],
+];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const ziffern = (s) => String(s ?? "").replace(/\D/g, "");
+const slug = (s) => norm(s).replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, "").slice(0, 20);
+const namen = (liste) => { const l = (liste || []).filter(Boolean); return l.length < 2 ? (l[0] || "") : `${l.slice(0, -1).join(", ")} & ${l[l.length - 1]}`; };
+
+/* Zeiten immer in der Zeitzone von Home Assistant anzeigen */
+class Uhr {
+  constructor(zone) { this.zone = zone || undefined; this.f = {}; }
+  _fmt(name, opt) {
+    if (!this.f[name]) this.f[name] = new Intl.DateTimeFormat("de-DE", { timeZone: this.zone, ...opt });
+    return this.f[name];
+  }
+  teile(iso) {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    const t = {};
+    for (const p of this._fmt("alles", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" }).formatToParts(d)) t[p.type] = p.value;
+    return t;
+  }
+  tag(iso) { const t = this.teile(iso); return t ? `${t.year}-${t.month}-${t.day}` : ""; }
+  uhrzeit(iso) { const t = this.teile(iso); return t ? `${t.hour}:${t.minute}` : ""; }
+  tagText(iso) {
+    const t = this.teile(iso);
+    if (!t) return "";
+    const heute = this.tag(new Date().toISOString());
+    const gestern = this.tag(new Date(Date.now() - 86400000).toISOString());
+    const tag = `${t.year}-${t.month}-${t.day}`;
+    if (tag === heute) return "heute";
+    if (tag === gestern) return "gestern";
+    return `${t.weekday.replace(".", "")} ${t.day}.${t.month}.`;
+  }
+  wann(iso) { const t = this.tagText(iso); return t ? `${t} ${this.uhrzeit(iso)}` : ""; }
+  vor(iso) {
+    if (!iso) return "";
+    const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+    if (Number.isNaN(s)) return "";
+    if (s < 0) return `in ${Math.max(1, Math.round(-s / 60))} Min.`;
+    if (s < 60) return "gerade eben";
+    if (s < 3600) return `vor ${Math.round(s / 60)} Min.`;
+    if (s < 86400) return `vor ${Math.round(s / 3600)} Std.`;
+    return this.wann(iso);
+  }
+}
+
+// ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
+// Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
+// Grund darunter. Der Zustand hängt am Merkmal des Knopfs (Aktion, Formular, Kennung, Beschriftung) und übersteht so
+// das Neuzeichnen der Karte. arbeit() meldet: false = nicht gespeichert, Text = nicht gespeichert mit Grund,
+// Fehler werfen = nicht gespeichert mit Fehlertext, null = abgebrochen bzw. Rückfrage (keine Anzeige),
+// alles andere = gespeichert.
+class PebsSpeichern {
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.stand = null;
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsSpeichern.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur der Text am Knopf wechselt */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+  }
+
+  static merkmal(knopf) {
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    const form = knopf.closest("form");
+    if (form) {
+      teile.push(`form[${attr(form)}]`);
+      form.querySelectorAll('input[type="hidden"]').forEach((i) => teile.push(`${i.name}=${i.value}`));
+    }
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (el !== form && (d.id || d.key || d.uid)) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push(knopf._pebsSp ? knopf._pebsSp.text : (knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen; texte: {laeuft, ok, fehler} ersetzt die Standardtexte
+  async speichern(knopf, arbeit, texte = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    const merkmal = PebsSpeichern.merkmal(knopf);
+    if (this.stand && this.stand.merkmal === merkmal && this.stand.phase === "laeuft") return undefined; // läuft schon
+    this.beenden();
+    const s = {
+      merkmal, phase: "laeuft", grund: "",
+      texte: { laeuft: "Wird gespeichert …", ok: "✓ Gespeichert", fehler: "✗ Nicht gespeichert", ...texte },
+    };
+    this.stand = s;
+    this.anwenden();
+    const beginn = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.stand === s) this.beenden();
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 450 - (Date.now() - beginn); // „Wird gespeichert …“ kurz sichtbar lassen
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    if (this.stand !== s) return ergebnis;
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    clearTimeout(this.uhr);
+    this.uhr = setTimeout(() => {
+      if (this.stand === s) this.beenden();
+    }, ok ? 2500 : 6000);
+    return ergebnis;
+  }
+
+  anwenden() {
+    const s = this.stand;
+    if (!s || !this.wurzel) return;
+    this.beobachter?.disconnect();
+    try {
+      for (const k of this.wurzel.querySelectorAll("button")) {
+        const merk = k._pebsSp ? k._pebsSp.merkmal : PebsSpeichern.merkmal(k);
+        if (merk === s.merkmal) this.zeigen(k, s);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true });
+    }
+  }
+
+  zeigen(k, s) {
+    if (!k._pebsSp) {
+      k._pebsSp = { merkmal: s.merkmal, html: k.innerHTML, text: (k.textContent || "").trim(), phase: "" };
+      this.geaendert.add(k);
+    }
+    if (k._pebsSp.phase === s.phase) return;
+    k._pebsSp.phase = s.phase;
+    k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+    k.classList.add(`pebs-sp-${s.phase}`);
+    k.textContent = s.texte[s.phase];
+    if (s.phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    // Liegt der Knopf nach dem Neuzeichnen in einem zugeklappten Bereich, steht der Stand an dessen Überschrift
+    let zu = null;
+    for (let el = k.parentElement; el && el !== this.wurzel; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) zu = el;
+    }
+    const ueberschrift = zu && zu.querySelector(":scope > summary");
+    k._pebsSpMarke?.remove();
+    k._pebsSpMarke = null;
+    if (ueberschrift) {
+      const m = document.createElement("span");
+      m.className = `pebs-sp-marke pebs-sp-${s.phase}`;
+      m.textContent = s.texte[s.phase];
+      ueberschrift.appendChild(m);
+      k._pebsSpMarke = m;
+    }
+    k._pebsSpGrund?.remove();
+    if (s.phase === "fehler" && s.grund) {
+      const g = document.createElement("span");
+      g.className = "pebs-sp-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = s.grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsSpGrund = g;
+    }
+  }
+
+  beenden() {
+    clearTimeout(this.uhr);
+    this.stand = null;
+    this.beobachter?.disconnect();
+    for (const k of this.geaendert) {
+      k._pebsSpGrund?.remove();
+      k._pebsSpMarke?.remove();
+      if (k.isConnected && k._pebsSp) {
+        k.innerHTML = k._pebsSp.html;
+        k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+        k.removeAttribute("aria-busy");
+      }
+      delete k._pebsSp;
+      delete k._pebsSpGrund;
+      delete k._pebsSpMarke;
+    }
+    this.geaendert.clear();
+  }
+}
+PebsSpeichern.STIL = `
+  .pebs-sp-laeuft { pointer-events:none; cursor:progress; animation:pebs-sp-blinken .9s ease-in-out infinite; }
+  .pebs-sp-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-sp-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important; }
+  .pebs-sp-marke { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:10px; font-size:.78rem; font-weight:600; vertical-align:middle; }
+  .pebs-sp-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
+`;
+
+// ------------------------------------------------------------------ Animierter Aktualisieren-Knopf (gleich in allen peBs-Karten)
+// Knöpfe, die Daten neu holen, tragen data-pebs-ak. Gedrückt dreht sich das ⟳, ein Lichtstreifen läuft über den Knopf und
+// dort steht „Wird aktualisiert …“; danach steht kurz „Aktualisiert“ mit ✓ (grün) oder „Nicht aktualisiert“ (rot, Grund
+// darunter). Läuft eine Aktualisierung im Hintergrund (Zeitplan, anderes Gerät), setzt die Karte data-pebs-ak="laeuft" –
+// dann dreht sich der Knopf ebenso (ohne ✓ am Ende). Der Zustand hängt am Merkmal des Knopfs (Aktion,
+// Kennung, Beschriftung) und übersteht das Neuzeichnen der Karte; die Drehung läuft dabei ohne Sprung weiter. Eigene
+// Texte: data-pebs-ak-text="Wird eingelesen …|Eingelesen|Nicht eingelesen" am Knopf oder optionen beim Drücken.
+// Einbinden: PebsAktualisieren.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+// Drücken: PebsAktualisieren.anbinden(wurzel).aktualisieren(knopf, arbeit, optionen). arbeit() meldet: false = nicht
+// aktualisiert, Text = nicht aktualisiert mit Grund, Fehler werfen = nicht aktualisiert mit Fehlertext, null = abgebrochen
+// (keine Anzeige), alles andere = aktualisiert. optionen: { laeuft, ok, fehler } ersetzt die Texte; warten (ms, Standard
+// 15 s): so lange weiterdrehen, wie die Karte den Knopf danach noch als laufend zeigt.
+class PebsAktualisieren {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let a = PebsAktualisieren.gebunden.get(wurzel);
+    if (!a) {
+      a = new PebsAktualisieren(wurzel);
+      PebsAktualisieren.gebunden.set(wurzel, a);
+    }
+    return a;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.staende = new Map(); // Merkmal → { phase, beginn, texte, grund }
+    this.extern = new Map(); // Merkmal → Beginn einer Aktualisierung, die die Karte als laufend zeigt
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsAktualisieren.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur Symbol und Text wechseln */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+    this.anwenden();
+  }
+
+  static merkmal(knopf) {
+    if (knopf._pebsAk) return knopf._pebsAk.merkmal;
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name) && !a.name.startsWith("data-pebs-"))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (d.id || d.key || d.uid) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push((knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  static texte(knopf, s) {
+    const [laeuft, ok, fehler] = String(knopf.getAttribute("data-pebs-ak-text") || "").split("|");
+    const eigen = Object.fromEntries(Object.entries({ laeuft, ok, fehler }).filter(([, t]) => t));
+    return { ...PebsAktualisieren.TEXTE, ...eigen, ...(s ? s.texte : {}) };
+  }
+
+  // Zeigt die Karte den Knopf (nach dem Neuzeichnen) als laufend?
+  laeuftExtern(merkmal) {
+    if (typeof this.wurzel.querySelectorAll !== "function") return false;
+    return [...this.wurzel.querySelectorAll('[data-pebs-ak="laeuft"]')].some((k) => PebsAktualisieren.merkmal(k) === merkmal);
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen
+  async aktualisieren(knopf, arbeit, optionen = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    if (!knopf.hasAttribute("data-pebs-ak")) knopf.setAttribute("data-pebs-ak", "");
+    const merkmal = PebsAktualisieren.merkmal(knopf);
+    const alt = this.staende.get(merkmal);
+    if (alt && alt.phase === "laeuft") return undefined; // läuft schon
+    clearTimeout(alt?.uhr);
+    const { warten = 15000, ...texte } = optionen || {};
+    const s = { merkmal, phase: "laeuft", beginn: this.extern.get(merkmal) ?? Date.now(), grund: "", texte };
+    this.staende.set(merkmal, s);
+    this.anwenden();
+    const start = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.staende.get(merkmal) === s) this.loesen(merkmal);
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 1000 - (Date.now() - start); // mindestens eine Umdrehung – man sieht, dass der Druck ankam
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    // Zeigt die Karte noch „läuft“ (Arbeit im Hintergrund), weiterdrehen, bis sie fertig meldet
+    const bis = Date.now() + warten;
+    while (ok && this.staende.get(merkmal) === s && Date.now() < bis && this.laeuftExtern(merkmal)) {
+      await new Promise((fertig) => setTimeout(fertig, 250));
+    }
+    if (this.staende.get(merkmal) !== s) return ergebnis;
+    this.extern.delete(merkmal); // das ✓ kommt von hier, nicht noch einmal vom Ende im Hintergrund
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    s.uhr = setTimeout(() => {
+      if (this.staende.get(merkmal) === s) this.loesen(merkmal);
+    }, ok ? 2200 : 6000);
+    return ergebnis;
+  }
+
+  loesen(merkmal) {
+    clearTimeout(this.staende.get(merkmal)?.uhr);
+    this.staende.delete(merkmal);
+    this.anwenden();
+  }
+
+  anwenden() {
+    if (!this.wurzel || typeof this.wurzel.querySelectorAll !== "function") return;
+    this.beobachter?.disconnect();
+    try {
+      const jetzt = Date.now();
+      const knoepfe = [...this.wurzel.querySelectorAll("[data-pebs-ak]")];
+      const gesehen = new Map(); // Merkmal → läuft laut Karte
+      for (const k of knoepfe) {
+        const m = PebsAktualisieren.merkmal(k);
+        gesehen.set(m, gesehen.get(m) || k.getAttribute("data-pebs-ak") === "laeuft");
+      }
+      // Lauf im Hintergrund zu Ende (oder Knopf nicht mehr zu sehen): einfach wieder normal – das ✓ gibt es nur nach dem Drücken
+      for (const m of this.extern.keys()) {
+        if (!gesehen.get(m)) this.extern.delete(m);
+      }
+      for (const [m, laeuft] of gesehen) {
+        if (laeuft && !this.extern.has(m)) this.extern.set(m, this.staende.get(m)?.beginn ?? jetzt);
+      }
+      for (const k of this.geaendert) {
+        if (!k.isConnected) {
+          k._pebsAkGrund?.remove();
+          this.geaendert.delete(k);
+        }
+      }
+      for (const k of knoepfe) {
+        const m = PebsAktualisieren.merkmal(k);
+        const s = this.staende.get(m);
+        const phase = s ? s.phase : this.extern.has(m) ? "laeuft" : "";
+        this.zeigen(k, phase, s, s?.beginn ?? this.extern.get(m) ?? jetzt);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-pebs-ak"] });
+    }
+  }
+
+  zeigen(k, phase, s, beginn) {
+    if (!phase) {
+      if (k._pebsAk) this.zuruecksetzen(k);
+      return;
+    }
+    const grund = phase === "fehler" && s ? s.grund : "";
+    if (!k._pebsAk) {
+      k._pebsAk = {
+        merkmal: PebsAktualisieren.merkmal(k), html: k.innerHTML, phase: "", grund: "",
+        titel: k.getAttribute("title"), aria: k.getAttribute("aria-label"),
+      };
+      this.geaendert.add(k);
+    }
+    if (k._pebsAk.phase === phase && k._pebsAk.grund === grund) return;
+    if (phase === "laeuft" && k._pebsAk.phase !== "laeuft") {
+      k.style.setProperty("--pebs-ak-phase", `-${(Date.now() - beginn) % 1000}ms`); // Drehung ohne Sprung fortsetzen
+    }
+    k._pebsAk.phase = phase;
+    k._pebsAk.grund = grund;
+    const texte = PebsAktualisieren.texte(k, s);
+    const vorlage = document.createElement("template");
+    vorlage.innerHTML = k._pebsAk.html;
+    const inhalt = vorlage.content;
+    const symbol = { laeuft: "mdi:refresh", ok: "mdi:check", fehler: "mdi:alert-circle-outline" }[phase];
+    let ikon = inhalt.querySelector("ha-icon");
+    if (!ikon) {
+      ikon = document.createElement("ha-icon");
+      const anderes = inhalt.querySelector("ha-svg-icon, svg");
+      if (anderes) anderes.replaceWith(ikon);
+      else inhalt.prepend(ikon);
+    }
+    ikon.setAttribute("icon", symbol);
+    ikon.classList.add("pebs-ak-ikon");
+    // Beschriftung: der erste Text außerhalb des Symbols bekommt den neuen Text (Leerzeichen davor und danach bleiben),
+    // weitere Texte werden leer
+    let beschriftet = false;
+    const gang = document.createTreeWalker(inhalt, NodeFilter.SHOW_TEXT);
+    for (let t = gang.nextNode(); t; t = gang.nextNode()) {
+      if (ikon.contains(t) || !t.nodeValue.trim()) continue;
+      const [, vor, , nach] = t.nodeValue.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      t.nodeValue = beschriftet ? "" : vor + texte[phase] + nach;
+      beschriftet = true;
+    }
+    k.replaceChildren(inhalt);
+    k.classList.remove("pebs-ak-laeuft", "pebs-ak-ok", "pebs-ak-fehler");
+    k.classList.add(`pebs-ak-${phase}`);
+    k.classList.toggle("pebs-ak-rund", !beschriftet);
+    if (phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    const titel = grund ? `${texte[phase]}: ${grund}` : texte[phase];
+    k.setAttribute("title", titel);
+    if (!beschriftet) k.setAttribute("aria-label", titel);
+    k._pebsAkGrund?.remove();
+    k._pebsAkGrund = null;
+    if (grund && beschriftet) {
+      const g = document.createElement("span");
+      g.className = "pebs-ak-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsAkGrund = g;
+    }
+  }
+
+  zuruecksetzen(k) {
+    const a = k._pebsAk;
+    k._pebsAkGrund?.remove();
+    k.innerHTML = a.html;
+    k.classList.remove("pebs-ak-laeuft", "pebs-ak-ok", "pebs-ak-fehler", "pebs-ak-rund");
+    k.removeAttribute("aria-busy");
+    k.style.removeProperty("--pebs-ak-phase");
+    if (a.titel === null) k.removeAttribute("title");
+    else k.setAttribute("title", a.titel);
+    if (a.aria === null) k.removeAttribute("aria-label");
+    else k.setAttribute("aria-label", a.aria);
+    delete k._pebsAk;
+    delete k._pebsAkGrund;
+    this.geaendert.delete(k);
+  }
+}
+PebsAktualisieren.gebunden = new WeakMap();
+PebsAktualisieren.TEXTE = { laeuft: "Wird aktualisiert …", ok: "Aktualisiert", fehler: "Nicht aktualisiert" };
+PebsAktualisieren.STIL = `
+  [data-pebs-ak] { transition:transform .12s ease, background-color .25s ease, border-color .25s ease, color .25s ease; }
+  [data-pebs-ak]:active { transform:scale(.94); }
+  [data-pebs-ak] ha-icon { display:inline-flex; transition:transform .45s ease; }
+  @media (hover: hover) {
+    [data-pebs-ak]:not(.pebs-ak-laeuft, .pebs-ak-ok, .pebs-ak-fehler, :disabled):hover ha-icon { transform:rotate(180deg); }
+  }
+  .pebs-ak-laeuft, .pebs-ak-ok, .pebs-ak-fehler { position:relative; overflow:hidden; opacity:1 !important; }
+  .pebs-ak-laeuft { pointer-events:none; cursor:progress; }
+  .pebs-ak-laeuft .pebs-ak-ikon { animation:pebs-ak-drehen 1s linear infinite; animation-delay:var(--pebs-ak-phase, 0ms); }
+  .pebs-ak-laeuft:not(.pebs-ak-rund)::after {
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:linear-gradient(105deg, transparent 30%, rgba(255,255,255,.5) 50%, transparent 70%) no-repeat;
+    background:linear-gradient(105deg, transparent 30%, color-mix(in srgb, currentColor 40%, transparent) 50%, transparent 70%) no-repeat;
+    background-size:250% 100%; animation:pebs-ak-streifen 1.4s ease-in-out infinite;
+  }
+  .pebs-ak-laeuft.pebs-ak-rund { color:var(--primary-color, #03a9f4) !important; animation:pebs-ak-puls 1.2s ease-out infinite; }
+  .pebs-ak-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-ak-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important;
+    animation:pebs-ak-wackeln .45s ease-in-out; }
+  .pebs-ak-ok .pebs-ak-ikon { animation:pebs-ak-hupf .5s cubic-bezier(.3, 1.6, .5, 1) both; }
+  .pebs-ak-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-ak-drehen { to { transform:rotate(360deg); } }
+  @keyframes pebs-ak-streifen { from { background-position:130% 0; } to { background-position:-30% 0; } }
+  @keyframes pebs-ak-puls {
+    from { box-shadow:0 0 0 0 rgba(3, 169, 244, .45); box-shadow:0 0 0 0 color-mix(in srgb, var(--primary-color, #03a9f4) 45%, transparent); }
+    to { box-shadow:0 0 0 10px rgba(3, 169, 244, 0); box-shadow:0 0 0 10px color-mix(in srgb, var(--primary-color, #03a9f4) 0%, transparent); }
+  }
+  @keyframes pebs-ak-hupf { from { transform:scale(.2) rotate(-120deg); opacity:0; } to { transform:none; opacity:1; } }
+  @keyframes pebs-ak-wackeln { 20%, 60% { transform:translateX(-3px); } 40%, 80% { transform:translateX(3px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .pebs-ak-laeuft .pebs-ak-ikon { animation-duration:2.5s; }
+    .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
+  }
+`;
+// ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
+
+// ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
+// Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
+// drinsteht: in Suchfeldern immer, in den anderen Feldern, solange man darin schreibt (am Rechner auch beim Darüberfahren).
+// Ein Tipp aufs ✕ leert das Feld und meldet das der Karte wie getippt: „input“ sofort, „change“ beim Verlassen des Felds –
+// oder sofort, wenn das Feld nicht ausgewählt war. Ein Suchfeld, das nicht ausgewählt war, wird dabei nicht ausgewählt
+// (am Handy geht keine Tastatur auf). Strg+Z direkt danach holt den Text zurück. Am Aufbau der Karte ändert sich nichts:
+// Das ✕ ist ein Hintergrundbild im Feld, ein Tipp in seinen Bereich wird abgefangen. Ohne ✕ bleiben Datum und Uhrzeit,
+// schreibgeschützte Felder und Felder mit data-pebs-x="aus" (z. B. mit eigenem Knopf zum Leeren).
+// Einbinden: PebsLeeren.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsLeeren {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let l = PebsLeeren.gebunden.get(wurzel);
+    if (!l) {
+      l = new PebsLeeren(wurzel);
+      PebsLeeren.gebunden.set(wurzel, l);
+    }
+    return l;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.treffer = null;
+    this.ueber = null;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsLeeren.stil());
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), blatt];
+    } catch (e) {
+      return; // ältere Browser oder Tests ohne echtes DOM: ohne ✕
+    }
+    if (typeof wurzel.addEventListener !== "function") return;
+    this.markieren(wurzel);
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver((liste) => {
+        for (const m of liste) for (const n of m.addedNodes) if (n.nodeType === 1) this.markieren(n);
+      }).observe(wurzel, { childList: true, subtree: true });
+    }
+    const an = (art, f) => wurzel.addEventListener(art, f, true);
+    an("pointerdown", (e) => this.runter(e));
+    an("mousedown", (e) => {
+      if (this.treffer && this.treffer.el === e.target) e.preventDefault(); // Fokus und Einfügemarke bleiben, wo sie sind
+    });
+    an("click", (e) => this.klick(e));
+    an("pointerover", (e) => {
+      if (e.pointerType === "mouse") this.breite(e.target);
+    });
+    an("pointermove", (e) => this.zeiger(e));
+    an("pointerout", (e) => {
+      if (e.target === this.ueber) this.zeiger(null);
+    });
+    an("focusin", (e) => this.breite(e.target));
+    an("focusout", (e) => this.verlassen(e.target));
+    an("input", (e) => {
+      if (e.isTrusted && e.target) delete e.target._pebsLeerAlt; // danach selbst getippt: Strg+Z wie gewohnt
+      if (e.target && e.target.localName === "textarea") this.breite(e.target); // Rollbalken kann dazukommen
+    });
+    an("change", (e) => {
+      if (e.target) delete e.target._pebsLeerOffen;
+    });
+    an("keydown", (e) => this.taste(e));
+  }
+
+  static feld(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.localName === "textarea") return true;
+    return el.localName === "input" && PebsLeeren.TYPEN.includes(el.type);
+  }
+
+  static suche(el) {
+    if (el.type === "search" || el.getAttribute("role") === "searchbox") return true;
+    const d = el.dataset ? Object.values(el.dataset) : [];
+    const text = [el.name, el.getAttribute("class"), el.getAttribute("aria-label"), el.getAttribute("placeholder"), ...d].join(" ");
+    return /such|search|filter/i.test(text);
+  }
+
+  // Felder kennzeichnen; ohne Platzhalter bekommen sie einen leeren, damit :placeholder-shown „leer“ anzeigt
+  markieren(knoten) {
+    const liste = PebsLeeren.feld(knoten) ? [knoten] : knoten.querySelectorAll ? knoten.querySelectorAll("input, textarea") : [];
+    for (const el of liste) {
+      if (!PebsLeeren.feld(el) || el.hasAttribute("data-pebs-x")) continue;
+      const suche = PebsLeeren.suche(el);
+      el.setAttribute("data-pebs-x", suche ? "suche" : "");
+      if (!(el.getAttribute("placeholder") || "").trim()) el.setAttribute("placeholder", " ");
+      if (suche && el.isConnected) this.breite(el);
+    }
+  }
+
+  aktiv(el) {
+    const a = el && el.getAttribute("data-pebs-x");
+    return a !== null && a !== undefined && a !== "aus";
+  }
+
+  // Schmale Felder bekommen ein kleineres ✕; in mehrzeiligen Feldern rückt es links neben den Rollbalken
+  breite(el) {
+    if (!PebsLeeren.feld(el) || !this.aktiv(el)) return;
+    if (el.localName === "textarea") {
+      const st = getComputedStyle(el);
+      const rb = el.offsetWidth - el.clientWidth - (parseFloat(st.borderLeftWidth) || 0) - (parseFloat(st.borderRightWidth) || 0);
+      const neu = rb > 0 ? `${rb}px` : "";
+      if (el.style.getPropertyValue("--pebs-x-rb") !== neu) {
+        if (neu) el.style.setProperty("--pebs-x-rb", neu);
+        else el.style.removeProperty("--pebs-x-rb");
+      }
+      return;
+    }
+    const w = el.offsetWidth;
+    if (w) el.toggleAttribute("data-pebs-x-eng", w < 110);
+  }
+
+  leer(el) {
+    try {
+      return el.matches(":placeholder-shown");
+    } catch (e) {
+      return !el.value;
+    }
+  }
+
+  // Ist das ✕ gerade zu sehen?
+  sichtbar(el, e) {
+    if (!this.aktiv(el) || el.readOnly || el.disabled || this.leer(el)) return false;
+    if (el.getAttribute("data-pebs-x") === "suche" || this.wurzel.activeElement === el) return true;
+    if (!e || e.pointerType !== "mouse") return false;
+    try {
+      return matchMedia("(any-hover: hover)").matches;
+    } catch (x) {
+      return true;
+    }
+  }
+
+  // Liegt der Zeiger auf dem ✕? Rechts im Feld, bei mehrzeiligen Feldern oben rechts
+  imX(el, e) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return false;
+    const st = getComputedStyle(el);
+    const rechts = el.localName === "textarea" // mehrzeilig: links vom Rollbalken
+      ? r.left + (parseFloat(st.borderLeftWidth) || 0) + el.clientWidth
+      : r.right - (parseFloat(st.borderRightWidth) || 0);
+    const breite = el.hasAttribute("data-pebs-x-eng") ? 26 : 34;
+    if (e.clientX < rechts - breite || e.clientX > rechts + 1) return false;
+    if (el.localName === "textarea") return e.clientY <= r.top + (parseFloat(st.borderTopWidth) || 0) + 34;
+    return true;
+  }
+
+  runter(e) {
+    this.treffer = null;
+    const el = e.target;
+    if (e.button || !PebsLeeren.feld(el) || !this.sichtbar(el, e) || !this.imX(el, e)) return;
+    this.treffer = { el, fokus: this.wurzel.activeElement === el, zeit: Date.now() };
+  }
+
+  klick(e) {
+    const t = this.treffer;
+    this.treffer = null;
+    if (!t || t.el !== e.target || e.button || Date.now() - t.zeit > 2500 || !this.imX(t.el, e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    this.leeren(t.el, t.fokus);
+  }
+
+  leeren(el, fokus) {
+    el._pebsLeerAlt = el.value;
+    el.value = "";
+    this.melden(el, fokus);
+    if (fokus && !el.isConnected) this.wiederfinden(el); // die Karte hat das Feld neu gezeichnet: dort weiterschreiben
+  }
+
+  // input sofort; change beim Verlassen des Felds wie beim Tippen – oder sofort, wenn es nicht ausgewählt ist
+  melden(el, fokus) {
+    let ereignis;
+    try {
+      ereignis = new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" });
+    } catch (x) {
+      ereignis = new Event("input", { bubbles: true, composed: true });
+    }
+    el.dispatchEvent(ereignis);
+    if (fokus && el.isConnected && this.wurzel.activeElement === el) el._pebsLeerOffen = true;
+    else el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  verlassen(el) {
+    if (!el || !el._pebsLeerOffen) return;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  wiederfinden(alt) {
+    const merkmal = (el) => [el.localName, el.type, el.name, el.getAttribute("class"),
+      ...[...el.attributes].filter((a) => a.name.startsWith("data-") && !a.name.startsWith("data-pebs-x")).map((a) => `${a.name}=${a.value}`)].join("|");
+    const m = merkmal(alt);
+    const gleich = [...this.wurzel.querySelectorAll("input, textarea")].filter((el) => merkmal(el) === m);
+    if (gleich.length === 1) {
+      try {
+        gleich[0].focus({ preventScroll: true });
+      } catch (x) {
+        /* nichts */
+      }
+    }
+  }
+
+  // Strg+Z gleich nach dem Leeren holt den Text zurück
+  taste(e) {
+    const el = e.target;
+    if (!el || el._pebsLeerAlt === undefined || el.value !== "") return;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== "z") return;
+    e.preventDefault();
+    const alt = el._pebsLeerAlt;
+    delete el._pebsLeerAlt;
+    el.value = alt;
+    const offen = el._pebsLeerOffen;
+    delete el._pebsLeerOffen;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    if (!offen) el.dispatchEvent(new Event("change", { bubbles: true })); // war das Leeren schon gemeldet, auch das Zurückholen
+  }
+
+  // Maus über dem ✕: Hand als Zeiger, ✕ dunkler
+  zeiger(e) {
+    const el = e && e.pointerType === "mouse" && PebsLeeren.feld(e.target) && this.sichtbar(e.target, e) && this.imX(e.target, e)
+      ? e.target : null;
+    if (el === this.ueber) return;
+    if (this.ueber) this.ueber.removeAttribute("data-pebs-x-ueber");
+    this.ueber = el;
+    if (el) el.setAttribute("data-pebs-x-ueber", "");
+  }
+
+  static stil() {
+    const bild = (deckung) => `url("data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='10' fill='#7a7a7a' fill-opacity='${deckung}'/>`
+      + "<path d='M8.2 8.2l7.6 7.6M15.8 8.2l-7.6 7.6' stroke='#fff' stroke-width='2.2' stroke-linecap='round'/></svg>")}")`;
+    const v = '[data-pebs-x]:not([data-pebs-x="aus"]):not(:placeholder-shown):read-write';
+    const zu = (z) => [`${v}:is(:focus, [data-pebs-x="suche"])${z}`];
+    const ueber = (z) => [`${v}:hover${z}`];
+    const regel = (sel, inhalt) => `${sel.join(", ")} { ${inhalt} }`;
+    const an = `padding-right:30px !important; background-image:${bild(0.6)} !important; background-repeat:no-repeat !important;
+      background-size:18px 18px !important; background-position:right 7px center !important; background-origin:padding-box !important;`;
+    const eng = "padding-right:24px !important; background-size:15px 15px !important; background-position:right 5px center !important;";
+    const oben = "background-position:right calc(7px + var(--pebs-x-rb, 0px)) top 7px !important;";
+    const ohneDreher = "-webkit-appearance:none; appearance:none; margin:0;";
+    return `
+      ${regel(zu(""), an)}
+      ${regel(zu("[data-pebs-x-eng]"), eng)}
+      ${regel(zu("").map((s) => `textarea${s}`), oben)}
+      ${regel(zu("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+      @media (any-hover: hover) {
+        ${regel(ueber(""), an)}
+        ${regel(ueber("[data-pebs-x-eng]"), eng)}
+        ${regel(ueber("").map((s) => `textarea${s}`), oben)}
+        ${regel(ueber("[data-pebs-x-eng]").map((s) => `input[type="number"]${s}::-webkit-inner-spin-button`), ohneDreher)}
+        ${v}[data-pebs-x-ueber] { cursor:pointer !important; background-image:${bild(0.9)} !important; }
+      }
+      textarea[data-pebs-x]:not([data-pebs-x="aus"]):read-write { padding-right:30px !important; }
+      input[type="search"][data-pebs-x]:not([data-pebs-x="aus"])::-webkit-search-cancel-button { -webkit-appearance:none; appearance:none; display:none; }
+    `;
+  }
+}
+PebsLeeren.TYPEN = ["text", "search", "number", "email", "url", "tel", "password"];
+PebsLeeren.gebunden = new WeakMap();
+// ------------------------------------------------------------------ Ende „✕ zum Leeren“
+
+// ------------------------------------------------------------------ Markieren und kopieren (gleich in allen peBs-Karten)
+// Home Assistant sperrt im Dashboard das Markieren (hui-root: user-select:none). Der Baustein macht Texte und Zahlen der
+// Karte wieder markierbar (am Handy lange drücken, am Rechner ziehen oder doppelklicken); Knöpfe, Reiter und Schalter
+// bleiben ausgenommen. Solange etwas markiert oder ein Zettel offen ist, hält halten() das Neuzeichnen an und holt es
+// danach nach. Der Klick am Ende einer Markierung löst nichts aus. In Diagrammen öffnet ein Tipp auf einen Teil mit
+// data-tip (HTML) oder SVG-<title> einen Zettel mit den Werten: Er bleibt stehen, bis woanders getippt wird, lässt sich
+// markieren und kopiert mit „Kopieren“ alles. zeigen(html|{text}, ereignis, element[, behaelter]) öffnet ihn auch für eigene Tooltips.
+// Optionen: nurIn = nur diese Teile markierbar, tips = eigene Tooltips der Karte (bei offenem Zettel ausgeblendet),
+// aktionen = weitere Teile, die selbst etwas tun (dort kein Zettel), titel = auch der Hinweistext (title) von HTML-Teilen.
+class PebsMarkieren {
+  constructor(wurzel, optionen = {}) {
+    this.wurzel = wurzel;
+    this.opt = optionen;
+    this.wartet = new Map(); // aufgeschobenes Neuzeichnen, je Aufruf nur das letzte
+    this.zettelEl = null;
+    this.tippsBlatt = null;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsMarkieren.stil(optionen));
+      const neu = [blatt];
+      if (optionen.tips) {
+        this.tippsBlatt = new CSSStyleSheet();
+        this.tippsBlatt.replaceSync(`${optionen.tips} { visibility:hidden !important; }`);
+        this.tippsBlatt.disabled = true;
+        neu.push(this.tippsBlatt);
+      }
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), ...neu];
+    } catch (e) {
+      /* ältere Browser: ohne eigenen Stil */
+    }
+    if (!wurzel || typeof wurzel.addEventListener !== "function") return; // ohne echtes DOM (Tests)
+    wurzel.addEventListener("pointerdown", (e) => this._runter(e), true);
+    wurzel.addEventListener("click", (e) => this._klickVorher(e), true);
+    wurzel.addEventListener("click", (e) => this._klickNachher(e));
+    PebsMarkieren.global();
+  }
+
+  static stil(o) {
+    return `${o.nurIn || ":host"} { -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
+    ${PebsMarkieren.NICHT_MARKIERBAR} { -webkit-user-select:none; user-select:none; }
+    input, textarea, [contenteditable]:not([contenteditable="false"]) { -webkit-user-select:text; user-select:text; }
+    .pebs-mk-zettel { position:absolute; z-index:30; box-sizing:border-box; min-width:130px; max-width:min(300px, calc(100% - 8px));
+      padding:8px 10px 6px; border-radius:10px; border:1px solid var(--divider-color, #ddd); text-align:left; white-space:normal;
+      background:var(--card-background-color, var(--ha-card-background, #fff)); color:var(--primary-text-color, #212121);
+      box-shadow:0 4px 14px rgba(0,0,0,.22); font-size:.82rem; line-height:1.4; font-weight:normal; letter-spacing:normal;
+      -webkit-user-select:text; user-select:text; pointer-events:auto; cursor:auto; }
+    .pebs-mk-inhalt { overflow-wrap:anywhere; }
+    .pebs-mk-inhalt.pebs-mk-text { white-space:pre-line; }
+    .pebs-mk-leiste { display:flex; justify-content:flex-end; gap:6px; margin-top:6px; }
+    .pebs-mk-zettel button { all:unset; display:inline-flex; align-items:center; box-sizing:border-box; padding:3px 10px; min-height:26px;
+      border-radius:13px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.78rem; line-height:1.2;
+      color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
+    .pebs-mk-zettel button:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+    .pebs-mk-zettel button.pebs-mk-zu { color:var(--secondary-text-color, #727272); }`;
+  }
+
+  // Markierter Text in dieser Karte?
+  markiert() {
+    let s = null;
+    try {
+      s = this.wurzel.getSelection ? this.wurzel.getSelection() : document.getSelection();
+    } catch (e) {
+      s = null;
+    }
+    if (!s || s.isCollapsed || !s.rangeCount || !String(s).trim()) return false;
+    const drin = (n) => !!n && (n === this.wurzel.host || this.wurzel.contains(n));
+    if (drin(s.anchorNode) || drin(s.focusNode)) return true;
+    try {
+      const r = s.getComposedRanges ? s.getComposedRanges({ shadowRoots: [this.wurzel] })[0] : null;
+      return !!r && (drin(r.startContainer) || drin(r.endContainer));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  belegt() {
+    if (this.zettelEl && !this.zettelEl.isConnected) this.zettelZu(false);
+    return !!this.zettelEl || this.markiert();
+  }
+
+  // Am Anfang des Neuzeichnens: if (this._mk.halten(() => this._render())) return; – später kommt jeder Aufruf einmal dran
+  halten(weiter) {
+    if (!this.belegt()) return false;
+    const k = String(weiter);
+    this.wartet.delete(k);
+    this.wartet.set(k, weiter);
+    PebsMarkieren.wartende.add(this);
+    return true;
+  }
+
+  nachholen() {
+    if (PebsMarkieren.unten || this.belegt()) return;
+    PebsMarkieren.wartende.delete(this);
+    const alle = [...this.wartet.values()];
+    this.wartet.clear();
+    alle.forEach((f) => {
+      try {
+        f();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  }
+
+  // Knopf antippen beendet die Markierung, damit er wirkt; in Text tippen erledigt der Browser selbst
+  _runter(e) {
+    if (e.button || !this.markiert()) return;
+    let weg = !!this.opt.nurIn;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.matches(PebsMarkieren.STEUERUNG)) {
+        weg = true;
+        break;
+      }
+      const st = getComputedStyle(el);
+      const us = st.userSelect || st.webkitUserSelect;
+      if (us && us !== "auto") {
+        weg = us === "none";
+        break;
+      }
+    }
+    if (weg) {
+      try {
+        document.getSelection().removeAllRanges();
+      } catch (e2) {
+        /* nichts */
+      }
+    }
+  }
+
+  // Ende einer Markierung (ziehen, doppelt oder dreifach klicken): nicht auf- und zuklappen oder auswählen
+  _klickVorher(e) {
+    if (e.button || !this.markiert()) return;
+    let zusammenfassung = false;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.matches(PebsMarkieren.STEUERUNG)) return;
+      if (el.localName === "summary") zusammenfassung = true;
+    }
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (zusammenfassung) e.preventDefault();
+  }
+
+  _klickNachher(e) {
+    if (e.button || this.markiert()) return;
+    let quelle = null;
+    for (const el of e.composedPath()) {
+      if (el === this.wurzel) break;
+      if (!el || el.nodeType !== 1) continue;
+      if (el.classList.contains("pebs-mk-zettel") || el.matches(PebsMarkieren.AKTION)) return;
+      if (this.opt.aktionen && el.matches(this.opt.aktionen)) return;
+      if (!quelle) quelle = PebsMarkieren.quelle(el, this.opt.titel);
+    }
+    if (!quelle) return;
+    // erst nach den Klick-Handlern der Karte: zeichnet sie dabei neu, war es eine Aktion – dann kein Zettel
+    const pfad = e.composedPath();
+    const ort = { clientX: e.clientX, clientY: e.clientY, composedPath: () => pfad };
+    setTimeout(() => {
+      if (quelle.el.isConnected && !this.markiert()) {
+        this.zeigen(quelle.html != null ? quelle.html : { text: quelle.text }, ort, quelle.el);
+      }
+    }, 0);
+  }
+
+  static quelle(el, mitTitel) {
+    const tip = el.getAttribute("data-tip");
+    if (tip && tip.trim()) return { el, html: tip };
+    if (typeof SVGElement !== "undefined" && el instanceof SVGElement) {
+      const t = [...el.children].find((k) => k.localName === "title");
+      const text = t ? t.textContent.trim() : "";
+      if (text) return { el, text };
+    }
+    const titel = mitTitel ? (el.getAttribute("title") || "").trim() : "";
+    return titel ? { el, text: titel } : null;
+  }
+
+  // Zettel mit den Werten (html: Text mit HTML der Karte, sonst { text }); behaelter: wohin (auch die Wurzel selbst)
+  zeigen(inhaltWert, ereignis, el, behaelter) {
+    this.zettelZu(false);
+    const pfad = ereignis && ereignis.composedPath ? ereignis.composedPath() : [];
+    // Kind ohne eigenes Schatten-DOM (dort würde der Zettel nicht gezeigt), sonst die Wurzel selbst
+    const ohne = (x) => x && x.nodeType === 1 && !x.shadowRoot && !/^(style|link|script|template)$/.test(x.localName);
+    behaelter = behaelter
+      || pfad.find((x) => x && x.localName === "ha-card" && this.wurzel.contains(x))
+      || (el && el.closest && el.closest("ha-card"))
+      || this.wurzel.querySelector("ha-card")
+      || [...this.wurzel.children].find(ohne)
+      || this.wurzel;
+    const mass = behaelter.host || behaelter; // an der Wurzel selbst: an der Karte messen
+    const z = document.createElement("div");
+    z.className = "pebs-mk-zettel";
+    z.setAttribute("role", "dialog");
+    z.setAttribute("aria-label", "Werte");
+    z.innerHTML = '<div class="pebs-mk-inhalt"></div><div class="pebs-mk-leiste">'
+      + '<button type="button" class="pebs-mk-kopieren">Kopieren</button>'
+      + '<button type="button" class="pebs-mk-zu" title="Schließen" aria-label="Schließen">✕</button></div>';
+    const inhalt = z.firstElementChild;
+    if (typeof inhaltWert === "string") inhalt.innerHTML = inhaltWert;
+    else {
+      inhalt.textContent = (inhaltWert && inhaltWert.text) || "";
+      inhalt.classList.add("pebs-mk-text");
+    }
+    z.querySelector(".pebs-mk-kopieren").addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const k = ev.currentTarget;
+      const ok = await PebsMarkieren.kopieren(inhalt.innerText.trim());
+      k.textContent = ok ? "✓ Kopiert" : "✗ Nicht kopiert";
+      clearTimeout(k._uhr);
+      k._uhr = setTimeout(() => { k.textContent = "Kopieren"; }, 1800);
+    });
+    z.querySelector(".pebs-mk-zu").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.zettelZu();
+    });
+    if (getComputedStyle(mass).position === "static") mass.style.position = "relative";
+    behaelter.appendChild(z);
+    this.zettelEl = z;
+    PebsMarkieren.offen.add(this);
+    if (this.tippsBlatt) this.tippsBlatt.disabled = false;
+    this._legen(z, mass, ereignis, el);
+  }
+
+  _legen(z, b, e, el) {
+    const er = el && el.getBoundingClientRect ? el.getBoundingClientRect() : b.getBoundingClientRect();
+    const x = e && e.clientX ? e.clientX : er.left + er.width / 2;
+    const y = e && e.clientY ? e.clientY : er.top + er.height / 2;
+    const br = b.getBoundingClientRect();
+    const ox = br.left + b.clientLeft;
+    const oy = br.top + b.clientTop;
+    const zb = z.offsetWidth;
+    const zh = z.offsetHeight;
+    const bb = b.clientWidth;
+    const bh = b.clientHeight;
+    const links = Math.max(4, Math.min(x - ox - zb / 2, bb - zb - 4));
+    let oben = y - oy + 16;
+    if (oben + zh > bh - 4 && y - oy - zh - 16 >= 4) oben = y - oy - zh - 16;
+    const st = getComputedStyle(b);
+    const schneidet = st.overflowX !== "visible" || st.overflowY !== "visible";
+    if (schneidet && (oben + zh > bh - 2 || oben < 2 || zb > bb - 8)) {
+      // Karte zu klein und schneidet ab: über allem am Bildschirm festmachen
+      z.style.position = "fixed";
+      const fl = Math.max(4, Math.min(x - zb / 2, window.innerWidth - zb - 4));
+      const fo = y + 16 + zh > window.innerHeight - 4 ? Math.max(4, y - zh - 16) : y + 16;
+      z.style.left = `${fl}px`;
+      z.style.top = `${fo}px`;
+      const ist = z.getBoundingClientRect(); // ein Vorfahr mit transform verschiebt „fixed“ – ausgleichen
+      z.style.left = `${2 * fl - ist.left}px`;
+      z.style.top = `${2 * fo - ist.top}px`;
+      return;
+    }
+    z.style.left = `${links}px`;
+    z.style.top = `${oben}px`;
+  }
+
+  zettelZu(nachholen = true) {
+    if (this.zettelEl) this.zettelEl.remove();
+    this.zettelEl = null;
+    PebsMarkieren.offen.delete(this);
+    if (this.tippsBlatt) this.tippsBlatt.disabled = true;
+    if (nachholen) PebsMarkieren.spaeter();
+  }
+
+  static async kopieren(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {
+      /* weiter mit dem alten Weg */
+    }
+    const feld = document.createElement("textarea");
+    feld.value = text;
+    feld.setAttribute("readonly", "");
+    feld.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    document.body.appendChild(feld);
+    feld.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (e) {
+      ok = false;
+    }
+    feld.remove();
+    return ok;
+  }
+
+  static spaeter(ms = 150) {
+    clearTimeout(PebsMarkieren.uhr);
+    PebsMarkieren.uhr = setTimeout(() => [...PebsMarkieren.wartende].forEach((m) => m.nachholen()), ms);
+  }
+
+  static global() {
+    if (PebsMarkieren.bereit || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    PebsMarkieren.bereit = true;
+    document.addEventListener("selectionchange", () => PebsMarkieren.spaeter());
+    window.addEventListener("pointerdown", (e) => {
+      PebsMarkieren.unten = true;
+      const pfad = e.composedPath();
+      [...PebsMarkieren.offen].forEach((m) => {
+        if (!pfad.includes(m.zettelEl)) m.zettelZu();
+      });
+      // Tipp außerhalb einer wartenden Karte beendet deren Markierung – wo nichts markierbar ist, hebt der Browser
+      // sie sonst nicht auf und die Karte bliebe angehalten
+      if (!e.button) {
+        [...PebsMarkieren.wartende].forEach((m) => {
+          if (!pfad.includes(m.wurzel.host) && m.markiert()) {
+            try {
+              document.getSelection().removeAllRanges();
+            } catch (e2) {
+              /* nichts */
+            }
+          }
+        });
+      }
+    }, true);
+    const hoch = () => {
+      PebsMarkieren.unten = false;
+      PebsMarkieren.spaeter(300);
+    };
+    window.addEventListener("pointerup", hoch, true);
+    window.addEventListener("pointercancel", hoch, true);
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") [...PebsMarkieren.offen].forEach((m) => m.zettelZu());
+    }, true);
+  }
+}
+PebsMarkieren.wartende = new Set();
+PebsMarkieren.offen = new Set();
+PebsMarkieren.unten = false;
+PebsMarkieren.LEER = { halten: () => false, zeigen() {}, zettelZu() {}, markiert: () => false };
+PebsMarkieren.STEUERUNG = "button, a[href], input, select, textarea, label, option, [role=tab], [role=link], [role=menuitem], "
+  + "[role=option], [role=checkbox], [role=switch], [role=slider], [contenteditable]:not([contenteditable=false]), ha-icon-button, "
+  + "ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-select, ha-textfield, ha-slider, ha-formfield";
+PebsMarkieren.AKTION = `${PebsMarkieren.STEUERUNG}, summary, [role=button], [data-aktion], [data-action], [data-a], [data-tab], [data-pick], [onclick]`;
+PebsMarkieren.NICHT_MARKIERBAR = "button, label, select, option, [role=tab], [role=switch], [role=checkbox], [draggable=true], "
+  + "ha-icon, ha-svg-icon, ha-state-icon, ha-icon-button, ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-slider, ha-select";
+// ------------------------------------------------------------------ Ende „Markieren und kopieren“
+
+// ------------------------------------------------------------------ Weitergeben (gleich in allen peBs-Karten)
+// Unter jeder Einschätzung und jedem Eintrag – Befunden, Hinweisen, Empfehlungen, Fristen, Buchungen, Antworten von
+// Claude … – stehen vier Knöpfe: „Kopieren“ legt Titel und Text in die Zwischenablage (auch ohne HTTPS). „Teilen“ schickt
+// sie an eine App: in der Android-App von Home Assistant über die Android-Auswahl „Teilen mit …“ (ein intent:-Link, den
+// die App an Android weiterreicht), im Browser mit HTTPS über die Teilen-Funktion des Systems, sonst wird kopiert.
+// „Als Aufgabe“ öffnet das Formular „Neue Aufgabe“ von peBs Familienaufgaben vorausgefüllt über der Seite (ohne
+// Familienaufgaben fehlt der Knopf). „Claude fragen“ schickt eine Frage samt Text des Eintrags an den peBs Assistenten
+// (Dienst frage); dieselbe Claude-Aufgabe, die dort die Dokumente auswertet, beantwortet sie. Frage, Stand und Antwort
+// stehen danach unter dem Eintrag (Websocket pebs_assistent/fragen) – die Antwort wieder mit Kopieren, Teilen, Als
+// Aufgabe. Angelegte Aufgaben merkt sich peBs Familienaufgaben (ab 1.13.0, Feld „verweis“ = Schlüssel des Eintrags,
+// Dienst verweise): Unter dem Eintrag steht dann auf jedem Gerät „Als Aufgabe angelegt: …“ mit Link, erledigte mit
+// „erledigt“, gelöschte nicht mehr (bei älteren Fassungen nur auf dem Gerät, das sie angelegt hat).
+// Karte: PebsWeitergeben.knoepfe(this, { id, titel, text, quelle, tags, aufgabe, notiz, kopieren, betreff, frist,
+// geplant, fragen, dom }[, { klasse, kompakt }]) gibt die Leiste als HTML zurück – id = fester Schlüssel des Eintrags
+// (sonst der Titel), quelle = Name der Integration, aufgabe = Titel der Aufgabe (sonst titel), notiz = Notiz der Aufgabe
+// (sonst Titel, Text und Herkunft), kopieren = nur dieser Text beim Kopieren, frist bzw. geplant = Frist bzw. Termin der
+// Aufgabe (JJJJ-MM-TT; vergangene Daten bleiben leer), fragen: false = ohne „Claude fragen“ (z. B. wo die Karte eigene
+// Rückfragen hat), dom: true bzw. ein CSS-Selektor = den Text erst beim Tippen aus dem umgebenden Bereich lesen (was
+// dort zu sehen ist, ohne Knöpfe und Eingabefelder) – für Abschnitte, deren Text sich schwer zusammensetzen lässt.
+// Klicks und Eingaben fängt der Baustein selbst an this.shadowRoot ab, in der Erfassungsphase – so klappt ein
+// umgebender Klick-Bereich nichts auf oder zu. PebsWeitergeben.text(...teile) setzt Zeilen ohne leere Teile zusammen.
+class PebsWeitergeben {
+  static knoepfe(karte, e, opt = {}) {
+    if (!karte || !e || !(e.titel || e.text)) return "";
+    const k = PebsWeitergeben.schluessel(e);
+    PebsWeitergeben.ablegen(karte, k, e);
+    PebsWeitergeben.binden(karte);
+    if (!PebsWeitergeben.karten) PebsWeitergeben.karten = new Set();
+    PebsWeitergeben.karten.add(karte);
+    PebsWeitergeben.verweiseLaden(karte);
+    const esc = PebsWeitergeben.esc;
+    const knopf = (art, icon, text, hinweis) => `<button type="button" class="pebs-wg-knopf" data-pebs-wg="${art}" data-pebs-wg-k="${k}" title="${esc(hinweis)}"><ha-icon icon="${icon}"></ha-icon><span>${text}</span></button>`;
+    const fragen = PebsWeitergeben.fragenDa(karte, e);
+    if (fragen) PebsWeitergeben.fragenLaden(karte, e.quelle);
+    const klassen = ["pebs-wg", opt.klasse || "", opt.kompakt ? "pebs-wg-kompakt" : ""].filter(Boolean).join(" ");
+    return `<div class="${esc(klassen)}" data-pebs-wg-leiste="${k}">`
+      + knopf("kopieren", "mdi:content-copy", "Kopieren", "Text in die Zwischenablage kopieren")
+      + knopf("teilen", "mdi:share-variant", "Teilen", "An eine App senden, z. B. WhatsApp oder E-Mail")
+      + (PebsWeitergeben.aufgabenDa(karte) ? knopf("aufgabe", "mdi:clipboard-plus-outline", "Als Aufgabe", "Als Aufgabe in peBs Familienaufgaben anlegen – das Formular öffnet sich vorausgefüllt") : "")
+      + (fragen ? knopf("fragen", "mdi:chat-question-outline", "Claude fragen", "Frage zu diesem Eintrag an Claude – die Antwort erscheint hier") : "")
+      + `<div class="pebs-wg-unten" data-pebs-wg-unten="${k}">${PebsWeitergeben.untenHtml(karte, k, e)}</div></div>`;
+  }
+
+  // Zeilen zusammensetzen: leere Teile fallen weg, Listen werden aufgelöst
+  static text(...teile) {
+    return teile.flat(3).map((t) => (t === null || t === undefined || t === false ? "" : String(t).trim())).filter(Boolean).join("\n");
+  }
+
+  static schluessel(e) {
+    const s = `${e.quelle || ""}|${e.id || e.titel || e.text || ""}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return `w${h.toString(36)}`;
+  }
+
+  static ablegen(karte, k, e) {
+    if (!karte.__pebsWg) karte.__pebsWg = new Map();
+    const m = karte.__pebsWg;
+    m.delete(k);
+    m.set(k, e);
+    if (m.size > 800) [...m.keys()].slice(0, 400).forEach((alt) => m.delete(alt));
+  }
+
+  static binden(karte) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.addEventListener !== "function") return;
+    if (!w.__pebsWgBlatt) {
+      try {
+        w.__pebsWgBlatt = new CSSStyleSheet();
+        w.__pebsWgBlatt.replaceSync(PebsWeitergeben.STIL);
+      } catch (x) {
+        w.__pebsWgBlatt = "ohne"; // ältere Browser: ohne eigenen Stil
+      }
+    }
+    // Setzt eine Karte ihre Stile später neu, den eigenen wieder dazunehmen
+    if (w.__pebsWgBlatt !== "ohne" && Array.isArray(w.adoptedStyleSheets) && !w.adoptedStyleSheets.includes(w.__pebsWgBlatt)) {
+      try {
+        w.adoptedStyleSheets = [...w.adoptedStyleSheets, w.__pebsWgBlatt];
+      } catch (x) {
+        /* ohne eigenen Stil */
+      }
+    }
+    if (w.__pebsWgAn) return;
+    w.__pebsWgAn = true;
+    w.addEventListener("click", (ev) => {
+      const el = ev.target && ev.target.closest ? ev.target.closest("[data-pebs-wg]") : null;
+      if (el) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        PebsWeitergeben.klick(karte, el);
+      } else if (ev.target && ev.target.closest && ev.target.closest(".pebs-wg-form")) {
+        ev.stopPropagation(); // Tipp ins Frage-Feld: nichts auf- oder zuklappen
+      }
+    }, true);
+    // Eingaben im Frage-Feld merken (übersteht das Neuzeichnen der Karte) und nicht an die Karte weitergeben
+    const eingabe = (ev) => {
+      const el = ev.target;
+      if (!el || !el.dataset || !el.dataset.pebsWgFeld) return;
+      ev.stopPropagation();
+      const f = karte.__pebsWgFrage;
+      if (f) f[el.dataset.pebsWgFeld] = el.value;
+      PebsWeitergeben.schreibmarke(karte, el);
+    };
+    w.addEventListener("input", eingabe, true);
+    w.addEventListener("change", eingabe, true);
+    w.addEventListener("keydown", (ev) => {
+      if (ev.target && ev.target.dataset && ev.target.dataset.pebsWgFeld) ev.stopPropagation();
+    }, true);
+    ["focusin", "keyup", "pointerup"].forEach((art) => w.addEventListener(art, (ev) => PebsWeitergeben.schreibmarke(karte, ev.target), true));
+    // Verlässt man das Frage-Feld selbst (es ist danach noch da), bleibt es beim Neuzeichnen unausgewählt
+    w.addEventListener("focusout", (ev) => {
+      const el = ev.target;
+      if (!el || !el.dataset || el.dataset.pebsWgFeld !== "text") return;
+      setTimeout(() => {
+        const f = karte.__pebsWgFrage;
+        if (f && el.isConnected && w.activeElement !== el) f.tippt = 0;
+      }, 0);
+    }, true);
+    // Zeichnet die Karte neu, während im Frage-Feld getippt wird: Feld wieder auswählen, Schreibmarke an dieselbe Stelle
+    if (!w.__pebsWgBeobachter && typeof MutationObserver === "function") {
+      w.__pebsWgBeobachter = new MutationObserver(() => {
+        const f = karte.__pebsWgFrage;
+        if (!f || !f.tippt || Date.now() - f.tippt > 300000) return;
+        const feld = w.querySelector(`[data-pebs-wg-unten="${f.k}"] textarea`);
+        if (!feld || w.activeElement === feld || (w.activeElement && w.activeElement !== feld)) return;
+        const pos = Math.min(typeof f.pos === "number" ? f.pos : feld.value.length, feld.value.length);
+        try {
+          feld.focus({ preventScroll: true }); // löst „focusin“ aus und würde die Stelle überschreiben – daher vorher gemerkt
+          feld.setSelectionRange(pos, pos);
+          f.pos = pos;
+        } catch (x) {
+          /* Feld nicht auswählbar */
+        }
+      });
+      w.__pebsWgBeobachter.observe(w, { childList: true, subtree: true });
+    }
+  }
+
+  // Merkt, dass im Frage-Feld getippt wird, und wo die Schreibmarke steht
+  static schreibmarke(karte, el) {
+    if (!el || !el.dataset || el.dataset.pebsWgFeld !== "text") return;
+    const f = karte.__pebsWgFrage;
+    if (!f) return;
+    f.tippt = Date.now();
+    if (typeof el.selectionStart === "number") f.pos = el.selectionStart;
+  }
+
+  static async klick(karte, el) {
+    const art = el.dataset.pebsWg;
+    if (art === "oeffnen") {
+      PebsWeitergeben.navigieren(el.getAttribute("href"));
+      return;
+    }
+    if (el.disabled) return;
+    const k = el.dataset.pebsWgK;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    if (art === "frage-weg") {
+      await PebsWeitergeben.frageWeg(karte, el);
+      return;
+    }
+    if (!e) return;
+    if (e.dom) {
+      e.text = PebsWeitergeben.bereichText(el, e);
+      if (e.text.startsWith(`${e.titel}\n`)) e.text = e.text.slice(e.titel.length + 1);
+    }
+    if (art === "kopieren") {
+      const ok = await PebsWeitergeben.kopieren(PebsWeitergeben.kopierText(e));
+      PebsWeitergeben.meldung(karte, el, ok ? "Kopiert" : "Kopieren ging nicht", ok);
+    } else if (art === "teilen") {
+      await PebsWeitergeben.teilen(karte, el, e);
+    } else if (art === "aufgabe") {
+      await PebsWeitergeben.alsAufgabe(karte, el, e, k);
+    } else if (art === "fragen") {
+      PebsWeitergeben.fragenFormular(karte, k);
+    } else if (art === "fragen-zu") {
+      karte.__pebsWgFrage = null;
+      PebsWeitergeben.aktualisieren(karte, k);
+    } else if (art === "senden") {
+      await PebsWeitergeben.fragenSenden(karte, el, e, k);
+    }
+  }
+
+  // Sichtbarer Text des Bereichs um die Leiste (ohne Knöpfe, Felder, Symbole und Erklärungen)
+  static bereichText(el, e) {
+    const leiste = el && el.closest ? el.closest("[data-pebs-wg-leiste]") : null;
+    if (!leiste) return e.text || "";
+    const wurzel = (typeof e.dom === "string" && leiste.closest(e.dom)) || leiste.parentElement;
+    return PebsWeitergeben.domText(wurzel);
+  }
+
+  static domText(wurzel) {
+    if (!wurzel) return "";
+    const BLOCK = /^(DIV|P|LI|TR|H[1-6]|SECTION|TABLE|THEAD|TBODY|UL|OL|DL|DT|DD|DETAILS|SUMMARY|FIGURE|ARTICLE|HEADER|FOOTER|BLOCKQUOTE|PRE|HA-CARD)$/;
+    const WEG = /^(BUTTON|SELECT|OPTION|INPUT|TEXTAREA|SCRIPT|STYLE|SVG|HA-ICON|DATALIST|TEMPLATE|CANVAS|IMG)$/;
+    // Anzeigeart laut Stil: Ausgeblendetes fällt weg; Kästchen in der Zeile (Chips, Marken) bekommen Abstand
+    const anzeige = (n) => {
+      try {
+        return typeof getComputedStyle === "function" && n.isConnected ? getComputedStyle(n).display || "" : "";
+      } catch (_) {
+        return "";
+      }
+    };
+    let aus = "";
+    const gehe = (n) => {
+      if (n.nodeType === 3) {
+        aus += n.nodeValue.replace(/\s+/g, " ");
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const t = String(n.tagName).toUpperCase();
+      const kl = n.classList;
+      if (WEG.test(t) || (kl && (kl.contains("pebs-wg") || kl.contains("pebs-hilfe") || kl.contains("pebs-mk-zettel")))) return;
+      if (t === "BR") {
+        aus += "\n";
+        return;
+      }
+      const d = n === wurzel ? "" : anzeige(n);
+      if (d === "none") return;
+      const block = BLOCK.test(t);
+      const kaestchen = !block && d !== "" && d !== "inline" && d !== "contents" && !/^table-/.test(d);
+      if (block) aus += "\n";
+      else if (kaestchen) aus += " ";
+      if (t === "DETAILS" && !n.open) {
+        const kopf = [...n.children].find((c) => String(c.tagName).toUpperCase() === "SUMMARY");
+        if (kopf) gehe(kopf);
+        aus += "\n";
+        return;
+      }
+      n.childNodes.forEach(gehe);
+      if (t === "TH") aus += ": ";
+      else if (t === "TD") aus += "  ";
+      if (block) aus += "\n";
+      else if (kaestchen) aus += " ";
+    };
+    gehe(wurzel);
+    return aus.split("\n").map((z) => z.replace(/[ \t]+/g, " ").trim()).filter(Boolean).join("\n");
+  }
+
+  static kopierText(e) {
+    if (e.kopieren !== undefined && e.kopieren !== null) return String(e.kopieren);
+    return [e.titel, e.text].map((x) => String(x || "").trim()).filter(Boolean).join("\n\n");
+  }
+
+  static teilText(e) {
+    const teile = [e.titel, e.text].map((x) => String(x || "").trim()).filter(Boolean);
+    if (e.quelle) teile.push(`– aus ${e.quelle} (Home Assistant)`);
+    return teile.join("\n\n");
+  }
+
+  static kuerzen(t, n) {
+    const x = String(t || "").trim();
+    return x.length <= n ? x : `${x.slice(0, n - 1).trimEnd()}…`;
+  }
+
+  // Zwischenablage – ohne HTTPS (lokale Adresse, VPN) gibt es navigator.clipboard nicht, dann über ein Textfeld
+  static async kopieren(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (x) {
+      /* weiter mit dem alten Weg */
+    }
+    const feld = document.createElement("textarea");
+    feld.value = text;
+    feld.setAttribute("readonly", "");
+    feld.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    document.body.appendChild(feld);
+    feld.select();
+    try {
+      feld.setSelectionRange(0, text.length);
+    } catch (x) {
+      /* nicht überall nötig */
+    }
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (x) {
+      ok = false;
+    }
+    feld.remove();
+    return ok;
+  }
+
+  // Android-App von Home Assistant (WebView mit der Schnittstelle „externalApp“)
+  static androidApp() {
+    const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+    return !!window.externalApp || (/Android/i.test(ua) && /Home ?Assistant\//i.test(ua));
+  }
+
+  // Die WebView der Android-App kennt navigator.share nicht – dort öffnet ein intent:-Link die Auswahl „Teilen mit …“
+  static async teilen(karte, el, e) {
+    const titel = e.betreff || e.titel || "";
+    const text = PebsWeitergeben.teilText(e);
+    if (PebsWeitergeben.androidApp()) {
+      const k = encodeURIComponent;
+      window.location.href = `intent:#Intent;action=android.intent.action.SEND;type=text/plain;S.android.intent.extra.SUBJECT=${k(titel)};S.android.intent.extra.TEXT=${k(text)};end`;
+      return;
+    }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: titel, text });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return; // Auswahl geschlossen
+      }
+    }
+    const ok = await PebsWeitergeben.kopieren(text);
+    PebsWeitergeben.meldung(karte, el, ok ? "Kopiert – in der App einfügen" : "Teilen geht hier nicht", ok);
+  }
+
+  static aufgabenDa(karte) {
+    const h = karte && karte._hass;
+    return !!((h && h.services && h.services.familienaufgaben)
+      || (typeof customElements !== "undefined" && customElements.get(PebsWeitergeben.FA_KARTE)));
+  }
+
+  // Sprunglink zur Aufgabe auf der Seite mit der Karte von peBs Familienaufgaben (Option „Link“ der Integration)
+  static faLink(hass, id) {
+    const st = (hass && hass.states) || {};
+    let s = st["sensor.familienaufgaben"];
+    if (!s) {
+      const n = Object.keys(st).find((x) => x.startsWith("sensor.familienaufgaben") && "in_planung" in ((st[x] && st[x].attributes) || {}));
+      s = n ? st[n] : null;
+    }
+    const basis = (s && s.attributes && s.attributes.link) || "/familienaufgaben";
+    return `${basis}${basis.includes("?") ? "&" : "?"}aufgabe=${encodeURIComponent(id)}`;
+  }
+
+  // Formular von peBs Familienaufgaben vorausgefüllt über dieser Seite (ab Familienaufgaben 1.10.0); ältere Fassungen
+  // legen nach Rückfrage direkt an. Abbrechen, Schließen oder die Zurück-Taste legen nichts an.
+  static async alsAufgabe(karte, el, e, k) {
+    const hass = karte._hass;
+    const vorlage = {
+      titel: PebsWeitergeben.kuerzen(String(e.aufgabe || e.titel || e.text || "").replace(/\s+/g, " "), 120),
+      notiz: PebsWeitergeben.kuerzen(e.notiz || PebsWeitergeben.teilText(e), 5000),
+      tags: Array.isArray(e.tags) ? e.tags : e.tags ? [e.tags] : [],
+      quelle: e.quelle || "",
+      verweis: k,
+    };
+    const tag = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || "")) ? String(x) : "");
+    if (tag(e.frist)) vorlage.frist = tag(e.frist);
+    if (tag(e.geplant)) vorlage.geplant = tag(e.geplant);
+    const K = typeof customElements !== "undefined" ? customElements.get(PebsWeitergeben.FA_KARTE) : null;
+    let r = null;
+    el.disabled = true;
+    try {
+      if (K && typeof K.neueAufgabe === "function") {
+        r = await K.neueAufgabe(hass, vorlage); // null = abgebrochen
+      } else if (hass && hass.services && hass.services.familienaufgaben && hass.services.familienaufgaben.speichern) {
+        // eslint-disable-next-line no-alert
+        if (!confirm(`Aufgabe „${vorlage.titel}“ in peBs Familienaufgaben anlegen?`)) return;
+        const aufgabe = { titel: vorlage.titel, notiz: vorlage.notiz, tags: vorlage.tags, verweis: k };
+        if (vorlage.frist && vorlage.frist >= PebsWeitergeben.heute()) aufgabe.frist = vorlage.frist;
+        if (vorlage.geplant && vorlage.geplant >= PebsWeitergeben.heute()) aufgabe.geplant = vorlage.geplant;
+        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "speichern", service_data: { aufgabe }, return_response: true });
+        const a = (w && w.response) || {};
+        if (!a.ok || !a.aufgabe) throw new Error(a.fehler || "Speichern ging nicht.");
+        r = { id: a.aufgabe.id, titel: a.aufgabe.titel };
+        PebsWeitergeben.meldung(karte, el, "Aufgabe angelegt", true);
+      } else {
+        PebsWeitergeben.meldung(karte, el, "peBs Familienaufgaben fehlt", false);
+      }
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    } finally {
+      el.disabled = false;
+    }
+    if (r && r.id) {
+      const mitVerweis = !!(hass && hass.services && hass.services.familienaufgaben && hass.services.familienaufgaben.verweise);
+      PebsWeitergeben.merken(k, { id: r.id, titel: r.titel || vorlage.titel, link: r.link || PebsWeitergeben.faLink(hass, r.id), verweis: mitVerweis });
+      PebsWeitergeben.aktualisieren(karte, k);
+      PebsWeitergeben.verweiseLaden(karte, true);
+    }
+  }
+
+  static heute() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  // Angelegte Aufgaben aus peBs Familienaufgaben (ab 1.13.0): Verweis → { id, titel, status, link } – für alle Karten
+  // der Seite zusammen, höchstens einmal je Minute (sofort = nach dem Anlegen); ohne den Dienst bleibt es beim Gerät
+  static async verweiseLaden(karte, sofort = false) {
+    const hass = karte && karte._hass;
+    if (!hass || !hass.services || !hass.services.familienaufgaben || !hass.services.familienaufgaben.verweise) return;
+    if (typeof hass.callWS !== "function") return;
+    const s = PebsWeitergeben.server || (PebsWeitergeben.server = { zeit: 0, laeuft: null, liste: null });
+    if (s.laeuft) {
+      if (!sofort) return;
+      await s.laeuft;
+    }
+    if (!sofort && Date.now() - s.zeit < 60000) return;
+    const start = Date.now();
+    s.zeit = start;
+    s.laeuft = (async () => {
+      try {
+        const w = await hass.callWS({ type: "call_service", domain: "familienaufgaben", service: "verweise", service_data: {}, return_response: true });
+        const v = w && w.response && w.response.verweise;
+        if (v && typeof v === "object") {
+          s.liste = v;
+          s.stand = start;
+        }
+      } catch (x) {
+        /* ohne Liste: nur, was dieses Gerät sich gemerkt hat */
+      }
+    })();
+    await s.laeuft;
+    s.laeuft = null;
+    for (const kk of [...(PebsWeitergeben.karten || [])]) {
+      if (!kk.isConnected) PebsWeitergeben.karten.delete(kk);
+      else if (kk.shadowRoot && typeof kk.shadowRoot.querySelectorAll === "function") {
+        kk.shadowRoot.querySelectorAll("[data-pebs-wg-unten]").forEach((u) => PebsWeitergeben.angelegtZeigen(kk, u.dataset.pebsWgUnten));
+      }
+    }
+  }
+
+  // Aufgabe zu einem Eintrag: aus peBs Familienaufgaben (jedes Gerät), sonst was sich dieses Gerät gemerkt hat
+  static angelegt(k) {
+    const liste = PebsWeitergeben.server && PebsWeitergeben.server.liste;
+    const a = liste && liste[k];
+    if (a && a.id) return { id: a.id, titel: a.titel, link: a.link, erledigt: a.status === "erledigt" };
+    const g = PebsWeitergeben.gemerkt()[k] || null;
+    // mit Verweis angelegt, laut der Liste (geholt nach dem Anlegen) aber nicht mehr da: inzwischen gelöscht
+    if (g && (g.verweis || g.server) && liste && (PebsWeitergeben.server.stand || 0) > (g.zeit || 0)) return null;
+    return g;
+  }
+
+  static angelegtHtml(k) {
+    const a = PebsWeitergeben.angelegt(k);
+    if (!a || !a.link) return "";
+    const esc = PebsWeitergeben.esc;
+    return `<span class="pebs-wg-angelegt"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><span>Als Aufgabe angelegt: <a href="${esc(a.link)}" data-pebs-wg="oeffnen" title="In peBs Familienaufgaben öffnen">${esc(a.titel || "öffnen")}</a>${a.erledigt ? " · erledigt" : ""}</span></span>`;
+  }
+
+  // Nur den Hinweis „Als Aufgabe angelegt“ unter einer Leiste erneuern (das Frage-Feld bleibt, wie es ist)
+  static angelegtZeigen(karte, k) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.querySelectorAll !== "function") return;
+    const neu = PebsWeitergeben.angelegtHtml(k);
+    w.querySelectorAll(`[data-pebs-wg-unten="${k}"]`).forEach((u) => {
+      const alt = u.querySelector(".pebs-wg-angelegt");
+      if ((alt ? alt.outerHTML : "") === neu) return;
+      if (alt) alt.remove();
+      if (neu) u.insertAdjacentHTML("afterbegin", neu);
+    });
+  }
+
+  // Angelegte Aufgaben je Eintrag auf diesem Gerät (Browser bzw. App) – peBs Familienaufgaben gleicht den Speicher ab,
+  // daher nach 20 Sekunden neu lesen
+  static gemerkt() {
+    if (!PebsWeitergeben.liste || Date.now() - (PebsWeitergeben.listeZeit || 0) > 20000) {
+      PebsWeitergeben.listeZeit = Date.now();
+      let d = {};
+      try {
+        d = JSON.parse(window.localStorage.getItem(PebsWeitergeben.SPEICHER) || "{}") || {};
+      } catch (x) {
+        d = {};
+      }
+      PebsWeitergeben.liste = d && typeof d === "object" ? d : {};
+    }
+    return PebsWeitergeben.liste;
+  }
+
+  static merken(k, a) {
+    PebsWeitergeben.liste = null; // andere Karten haben vielleicht inzwischen etwas gemerkt
+    const d = PebsWeitergeben.gemerkt();
+    d[k] = { ...a, zeit: Date.now() };
+    const alle = Object.entries(d);
+    if (alle.length > 300) alle.sort((x, y) => (x[1].zeit || 0) - (y[1].zeit || 0)).slice(0, alle.length - 300).forEach(([n]) => delete d[n]);
+    try {
+      window.localStorage.setItem(PebsWeitergeben.SPEICHER, JSON.stringify(d));
+    } catch (x) {
+      /* ohne Speicher nur bis zum Neuladen */
+    }
+  }
+
+  // Unter den Knöpfen: angelegte Aufgabe, Hinweis nach dem Senden, Frage-Feld, Fragen mit Antworten
+  static untenHtml(karte, k, e) {
+    const esc = PebsWeitergeben.esc;
+    let html = PebsWeitergeben.angelegtHtml(k);
+    if (!e || e.fragen === false) return html;
+    const h = PebsWeitergeben.hinweise.get(k);
+    if (h && Date.now() - h.zeit < 120000) html += `<div class="pebs-wg-klein">${esc(h.text)}</div>`;
+    const f = karte.__pebsWgFrage;
+    if (f && f.k === k) html += PebsWeitergeben.formularHtml(f, k, e);
+    return html + PebsWeitergeben.fragenHtml(karte, k, e);
+  }
+
+  // Nach einer Änderung nur die Teile unter den Knöpfen neu zeichnen (die Karte selbst bleibt, wie sie ist)
+  static aktualisieren(karte, k) {
+    const w = karte.shadowRoot;
+    if (!w || typeof w.querySelectorAll !== "function") return;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    w.querySelectorAll(`[data-pebs-wg-unten="${k}"]`).forEach((u) => {
+      u.innerHTML = PebsWeitergeben.untenHtml(karte, k, e);
+    });
+  }
+
+  // ---- Claude fragen (über den peBs Assistenten)
+
+  static fragenDa(karte, e) {
+    if (!e || e.fragen === false || !e.quelle) return false;
+    const h = karte && karte._hass;
+    if (!(h && h.services && h.services.pebs_assistent && h.services.pebs_assistent.frage)) return false;
+    const c = PebsWeitergeben.fragenCache.get(e.quelle);
+    return !(c && c.darf === false);
+  }
+
+  static fragenLaden(karte, herkunft, jetzt = false) {
+    const hass = karte && karte._hass;
+    if (!hass || typeof hass.callWS !== "function") return Promise.resolve();
+    let c = PebsWeitergeben.fragenCache.get(herkunft);
+    if (!c) {
+      c = { zeit: 0, liste: [], darf: true, laedt: null, karten: new Set() };
+      PebsWeitergeben.fragenCache.set(herkunft, c);
+    }
+    c.karten.add(karte);
+    if (c.laedt) return c.laedt;
+    if (!jetzt && Date.now() - c.zeit < 120000) return Promise.resolve();
+    c.laedt = hass.callWS({ type: "pebs_assistent/fragen", herkunft }).then((r) => {
+      c.liste = (r && r.fragen) || [];
+      c.sofort = !!(r && r.sofort);
+      c.naechster = (r && r.naechster_lauf) || "";
+      c.darf = true;
+    }).catch((err) => {
+      if (err && (err.code === "unauthorized" || /unauthori/i.test(String(err.message || err.code || "")))) c.darf = false;
+    }).finally(() => {
+      c.zeit = Date.now();
+      c.laedt = null;
+      [...c.karten].forEach((kt) => {
+        if (kt.isConnected === false) {
+          c.karten.delete(kt);
+          return;
+        }
+        (kt.__pebsWg ? [...kt.__pebsWg.entries()] : []).forEach(([k, e]) => {
+          if (e.quelle === herkunft) PebsWeitergeben.aktualisieren(kt, k);
+        });
+      });
+      // Offene Fragen: in einer Minute wieder nachsehen
+      clearTimeout(c.uhr);
+      if (c.karten.size && c.liste.some((f) => (f.auftraege || []).some((x) => PebsWeitergeben.OFFEN.includes(x.status)))) {
+        c.uhr = setTimeout(() => {
+          const kt = [...c.karten].find((x) => x.isConnected !== false);
+          if (kt) PebsWeitergeben.fragenLaden(kt, herkunft, true);
+        }, 60000);
+      }
+    });
+    return c.laedt;
+  }
+
+  static fragenFormular(karte, k) {
+    const alt = karte.__pebsWgFrage;
+    karte.__pebsWgFrage = alt && alt.k === k ? null : { k, text: "", wann: "sofort" };
+    if (alt && alt.k !== k) PebsWeitergeben.aktualisieren(karte, alt.k);
+    PebsWeitergeben.aktualisieren(karte, k);
+    if (karte.__pebsWgFrage) {
+      const feld = karte.shadowRoot && karte.shadowRoot.querySelector(`[data-pebs-wg-unten="${k}"] textarea`);
+      if (feld) feld.focus();
+    }
+  }
+
+  static formularHtml(f, k, e) {
+    const esc = PebsWeitergeben.esc;
+    const c = PebsWeitergeben.fragenCache.get(e.quelle) || {};
+    const optionen = [["sofort", c.sofort === false ? "Sofort (ohne Token: beim nächsten Lauf)" : "Sofort"], ["stunden:1", "In 1 Stunde"],
+      ["stunden:3", "In 3 Stunden"], ["morgen", "Morgen früh"], ["lauf", "Mit dem nächsten Lauf"]];
+    return `<div class="pebs-wg-form"><textarea data-pebs-wg-feld="text" rows="2" placeholder="Frage an Claude zu diesem Eintrag – z. B. „Was ist das?“ oder „Was soll ich tun?“">${esc(f.text || "")}</textarea>`
+      + `<div class="pebs-wg-zeile"><select data-pebs-wg-feld="wann">${optionen.map(([w, t]) => `<option value="${w}"${w === f.wann ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`
+      + `<button type="button" class="pebs-wg-knopf" data-pebs-wg="senden" data-pebs-wg-k="${k}"><ha-icon icon="mdi:send"></ha-icon><span>Senden</span></button>`
+      + `<button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="fragen-zu" data-pebs-wg-k="${k}"><span>Abbrechen</span></button></div>`
+      + `<div class="pebs-wg-klein">Claude bekommt dazu den Text dieses Eintrags (wie bei „Kopieren“) und kann in peBs Kontoauszüge und Paperless nachsehen – nur lesend. Beantwortet wird über die Claude-Aufgabe des peBs Assistenten.</div></div>`;
+  }
+
+  static async fragenSenden(karte, el, e, k) {
+    const f = karte.__pebsWgFrage || {};
+    const feld = karte.shadowRoot && karte.shadowRoot.querySelector(`[data-pebs-wg-unten="${k}"] textarea`);
+    const text = String((feld && feld.value) || f.text || "").trim();
+    if (!text) {
+      PebsWeitergeben.meldung(karte, el, "Bitte eine Frage eingeben", false);
+      return;
+    }
+    const [wann, stunden] = String(f.wann || "sofort").split(":");
+    if (e.dom) e.text = PebsWeitergeben.bereichText(el, e);
+    el.disabled = true;
+    try {
+      const r = await karte._hass.callWS({
+        type: "call_service", domain: "pebs_assistent", service: "frage", return_response: true,
+        service_data: {
+          herkunft: e.quelle, schluessel: k, titel: PebsWeitergeben.kuerzen(e.titel || "", 160),
+          kontext: PebsWeitergeben.kuerzen([e.titel, e.text].filter(Boolean).join("\n\n"), 4000), text, wann,
+          ...(stunden ? { stunden: Number(stunden) } : {}), pfad: `${window.location.pathname}${window.location.search}`.slice(0, 300),
+        },
+      });
+      const a = (r && r.response) || {};
+      if (!a.ok) throw new Error(a.fehler || "Senden ging nicht.");
+      karte.__pebsWgFrage = null;
+      PebsWeitergeben.hinweise.set(k, { text: a.hinweis || "Gesendet.", zeit: Date.now() });
+      PebsWeitergeben.aktualisieren(karte, k);
+      await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    } finally {
+      el.disabled = false;
+    }
+  }
+
+  static zeitText(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const heute = new Date();
+    const uhr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === heute.toDateString()) return `heute ${uhr}`;
+    const morgen = new Date(heute.getTime() + 86400000);
+    if (d.toDateString() === morgen.toDateString()) return `morgen ${uhr}`;
+    return `${d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })} ${uhr}`;
+  }
+
+  static fragenHtml(karte, k, e) {
+    const c = PebsWeitergeben.fragenCache.get(e.quelle);
+    const f = c && (c.liste || []).find((x) => x.schluessel === k);
+    if (!f || !(f.auftraege || []).length) return "";
+    const esc = PebsWeitergeben.esc;
+    const zt = PebsWeitergeben.zeitText;
+    const lauf = `beim nächsten Lauf${c.naechster ? ` (${zt(c.naechster)})` : ""}`;
+    return f.auftraege.slice(-5).map((x) => {
+      const stand = {
+        geplant: `geplant für ${zt(x.faellig)}`,
+        faellig: x.wann === "lauf" || !c.sofort ? `kommt ${lauf} dran` : "Claude wird gestartet …",
+        laeuft: `Claude arbeitet daran${x.gestartet ? ` (seit ${zt(x.gestartet)})` : ""}`,
+        beantwortet: `beantwortet ${zt(x.beantwortet)}`,
+        abgebrochen: "abgebrochen",
+        fehler: x.fehler || "nicht beantwortet",
+      }[x.status] || x.status;
+      const neu = x.status === "beantwortet" && (!x.gelesen || PebsWeitergeben.neuGezeigt.has(x.id));
+      if (x.status === "beantwortet" && !x.gelesen && !PebsWeitergeben.neuGezeigt.has(x.id)) {
+        PebsWeitergeben.neuGezeigt.add(x.id);
+        karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", service_data: { aktion: "gelesen", auftrag: x.id } }).catch(() => {});
+      }
+      const offen = PebsWeitergeben.OFFEN.includes(x.status);
+      let html = `<div class="pebs-wg-auftrag${neu ? " pebs-wg-neu" : ""}"><div class="pebs-wg-q"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.text)}</div><div class="pebs-wg-klein">${esc(stand)}${neu ? " · <b>neu</b>" : ""}</div></div></div>`;
+      if (x.antwort) {
+        const quellen = (x.quellen || []).map((q) => q.titel || (q.paperless_id ? `Paperless #${q.paperless_id}` : "")).filter(Boolean);
+        const wg = PebsWeitergeben.knoepfe(karte, {
+          id: `antwort:${x.id}`, titel: `Antwort von Claude: ${e.titel || ""}`, fragen: false, quelle: e.quelle, tags: e.tags,
+          aufgabe: `${e.titel || ""}: ${String(x.text || "").split("\n")[0]}`, kopieren: x.antwort,
+          text: [`Frage (${zt(x.erstellt)}):\n${x.text}`, `Antwort von Claude (${zt(x.beantwortet)}):\n${x.antwort}`, quellen.length ? `Quellen:\n${quellen.map((q) => `• ${q}`).join("\n")}` : "", `Zum Eintrag:\n${e.text || ""}`].filter(Boolean).join("\n\n"),
+        }, { kompakt: true });
+        html += `<div class="pebs-wg-a"><ha-icon icon="mdi:robot-outline"></ha-icon><div><div class="pebs-wg-text">${esc(x.antwort)}</div>${quellen.length ? `<div class="pebs-wg-klein">Quellen: ${esc(quellen.join(" · "))}</div>` : ""}${wg}</div></div>`;
+      }
+      html += `<div class="pebs-wg-zeile"><button type="button" class="pebs-wg-knopf pebs-wg-leise" data-pebs-wg="frage-weg" data-pebs-wg-k="${k}" data-pebs-wg-q="${esc(x.id)}" data-pebs-wg-aktion="${offen ? "abbrechen" : "entfernen"}"><span>${offen ? "Abbrechen" : "Entfernen"}</span></button></div>`;
+      return `${html}</div>`;
+    }).join("");
+  }
+
+  static async frageWeg(karte, el) {
+    const k = el.dataset.pebsWgK;
+    const e = karte.__pebsWg && karte.__pebsWg.get(k);
+    el.disabled = true;
+    try {
+      await karte._hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "auftrag", return_response: true, service_data: { aktion: el.dataset.pebsWgAktion, auftrag: el.dataset.pebsWgQ } });
+    } catch (err) {
+      PebsWeitergeben.meldung(karte, el, `Ging nicht: ${(err && err.message) || err}`, false);
+    }
+    if (e) await PebsWeitergeben.fragenLaden(karte, e.quelle, true);
+  }
+
+  // Kurze Rückmeldung am Knopf (ist er inzwischen neu gezeichnet, am neuen)
+  static meldung(karte, el, text, ok = true) {
+    const w = karte.shadowRoot;
+    if (el && !el.isConnected && w && typeof w.querySelector === "function") {
+      el = w.querySelector(`[data-pebs-wg="${el.dataset.pebsWg}"][data-pebs-wg-k="${el.dataset.pebsWgK}"]`) || el;
+    }
+    if (!el || !el.isConnected) return;
+    if (el.__pebsWgVorher === undefined) el.__pebsWgVorher = el.innerHTML;
+    el.innerHTML = `<ha-icon icon="${ok ? "mdi:check" : "mdi:alert-circle-outline"}"></ha-icon><span>${PebsWeitergeben.esc(text)}</span>`;
+    el.classList.toggle("pebs-wg-ok", !!ok);
+    el.classList.toggle("pebs-wg-fehler", !ok);
+    clearTimeout(el.__pebsWgUhr);
+    el.__pebsWgUhr = setTimeout(() => {
+      el.innerHTML = el.__pebsWgVorher;
+      el.__pebsWgVorher = undefined;
+      el.classList.remove("pebs-wg-ok", "pebs-wg-fehler");
+    }, 2500);
+  }
+
+  static navigieren(pfad) {
+    if (!pfad) return;
+    if (/^https?:/i.test(pfad)) {
+      window.open(pfad, "_blank", "noopener");
+      return;
+    }
+    window.history.pushState(null, "", pfad);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  static esc(s) {
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+}
+PebsWeitergeben.FA_KARTE = "familienaufgaben-karte";
+PebsWeitergeben.SPEICHER = "pebs-weitergeben-aufgaben";
+PebsWeitergeben.OFFEN = ["geplant", "faellig", "laeuft"];
+PebsWeitergeben.liste = null;
+PebsWeitergeben.fragenCache = new Map(); // Herkunft → { zeit, liste, darf, sofort, naechster, laedt, karten, uhr }
+PebsWeitergeben.hinweise = new Map(); // Schlüssel → Hinweis nach dem Senden
+PebsWeitergeben.neuGezeigt = new Set(); // Antworten, die beim Zeigen neu waren (bleiben bis zum Neuladen markiert)
+PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:5px; min-height:30px;
+    padding:4px 12px; margin:0; border-radius:16px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.85rem; line-height:1.2;
+    white-space:nowrap; color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf ha-icon { --mdc-icon-size:18px; width:18px; height:18px; display:inline-flex; flex:none; margin:0; color:inherit; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf:hover { background:rgba(var(--rgb-primary-color, 3, 169, 244), .08); }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf[disabled] { opacity:.55; cursor:progress; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-ok { color:var(--success-color, #43a047); border-color:currentColor; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-fehler { color:var(--error-color, #db4437); border-color:currentColor; white-space:normal; }
+  .pebs-wg .pebs-wg-knopf.pebs-wg-knopf.pebs-wg-leise { color:var(--secondary-text-color, #727272); }
+  .pebs-wg.pebs-wg-kompakt { margin:6px 0 0; gap:4px; }
+  .pebs-wg.pebs-wg-kompakt .pebs-wg-knopf.pebs-wg-knopf { min-height:26px; padding:2px 9px; font-size:.78rem; }
+  .pebs-wg.pebs-wg-kompakt .pebs-wg-knopf.pebs-wg-knopf ha-icon { --mdc-icon-size:16px; width:16px; height:16px; }
+  .pebs-wg .pebs-wg-unten { flex-basis:100%; min-width:0; display:flex; flex-direction:column; gap:6px; }
+  .pebs-wg .pebs-wg-unten:empty { display:none; }
+  .pebs-wg .pebs-wg-angelegt { display:flex; align-items:center; gap:6px; font-size:.82rem; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-angelegt ha-icon { --mdc-icon-size:16px; width:16px; height:16px; display:inline-flex; flex:none; margin:0; color:var(--success-color, #43a047); }
+  .pebs-wg .pebs-wg-angelegt a { color:var(--primary-color, #03a9f4); cursor:pointer; text-decoration:none; }
+  .pebs-wg .pebs-wg-klein { font-size:.78rem; line-height:1.35; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-form { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid var(--divider-color, #ddd); border-radius:10px; }
+  .pebs-wg .pebs-wg-form textarea { box-sizing:border-box; width:100%; min-height:54px; resize:vertical; margin:0; font:inherit; font-size:.9rem;
+    padding:6px 8px; border-radius:8px; border:1px solid var(--divider-color, #ddd); background:var(--card-background-color, #fff); color:var(--primary-text-color, #212121); }
+  .pebs-wg .pebs-wg-form select { box-sizing:border-box; max-width:100%; margin:0; font:inherit; font-size:.85rem; padding:4px 6px; border-radius:8px;
+    border:1px solid var(--divider-color, #ddd); background:var(--card-background-color, #fff); color:var(--primary-text-color, #212121); }
+  .pebs-wg .pebs-wg-zeile { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .pebs-wg .pebs-wg-auftrag { border:1px solid var(--divider-color, #ddd); border-radius:10px; padding:6px 10px; font-size:.88rem; line-height:1.4; }
+  .pebs-wg .pebs-wg-auftrag.pebs-wg-neu { border-color:var(--success-color, #43a047); }
+  .pebs-wg .pebs-wg-q, .pebs-wg .pebs-wg-a { display:flex; align-items:flex-start; gap:8px; }
+  .pebs-wg .pebs-wg-q > div, .pebs-wg .pebs-wg-a > div { min-width:0; flex:1; }
+  .pebs-wg .pebs-wg-a { margin-top:6px; padding-top:6px; border-top:1px dashed var(--divider-color, #ddd); }
+  .pebs-wg .pebs-wg-q > ha-icon, .pebs-wg .pebs-wg-a > ha-icon { --mdc-icon-size:18px; width:18px; height:18px; display:inline-flex; flex:none; margin:1px 0 0; color:var(--secondary-text-color, #727272); }
+  .pebs-wg .pebs-wg-a > ha-icon { color:var(--primary-color, #03a9f4); }
+  .pebs-wg .pebs-wg-text { white-space:pre-line; overflow-wrap:anywhere; }
+  .pebs-wg .pebs-wg-auftrag .pebs-wg-zeile { margin-top:4px; }
+  @media print { .pebs-wg { display:none !important; } }`;
+// ------------------------------------------------------------------ Ende „Weitergeben“
+
+class PebsFritzKarte extends HTMLElement {
+  // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
+  get _sp() {
+    if (!this.__sp) this.__sp = new PebsSpeichern(this.shadowRoot);
+    return this.__sp;
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._mk = new PebsMarkieren(this.shadowRoot);
+    PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+    PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
+    this._tab = "rueckrufe";
+    this._d = null;
+    this._fehler = null;
+    this._person = "alle";
+    this._art = "alle";
+    this._suche = "";
+    this._anzahl = 80;
+    this._auf = new Set(); // aufgeklappte Anrufe
+    this._mehr = new Set(); // Rückrufe mit „Mehr“
+    this._notiz = {};
+    this._frage = null; // „Nummer nie mehr melden?“
+    this._entwurf = null; // Einstellungen in Arbeit
+    this._geaendert = false;
+    this._neuePerson = "";
+    this._erklAuf = new Set();
+    this._teile = {};
+    this._gebaut = false;
+    this.shadowRoot.addEventListener("click", (e) => this._aufKlick(e));
+    this.shadowRoot.addEventListener("input", (e) => this._aufEingabe(e));
+    this.shadowRoot.addEventListener("change", (e) => this._aufEingabe(e));
+    this.shadowRoot.addEventListener("toggle", (e) => {
+      const d = e.target;
+      if (d && d.dataset && d.dataset.erkl) { if (d.open) this._erklAuf.add(d.dataset.erkl); else this._erklAuf.delete(d.dataset.erkl); }
+    }, true);
+  }
+
+  static getStubConfig() { return {}; }
+
+  setConfig(config) {
+    this._config = config || {};
+    if (this._config.tab && TABS.some((t) => t[0] === this._config.tab)) this._tab = this._config.tab;
+  }
+
+  getCardSize() { return 10; }
+
+  getGridOptions() { return { columns: "full", min_columns: 6 }; }
+
+  set hass(hass) {
+    const erst = !this._hass;
+    this._hass = hass;
+    if (!this._uhr || this._uhr.zone !== hass.config?.time_zone) this._uhr = new Uhr(hass.config?.time_zone);
+    const dunkel = !!hass.themes?.darkMode;
+    if (dunkel !== this._dunkel) { this._dunkel = dunkel; this._gebaut = false; if (this._d) this._render(); }
+    if (erst) { this._laden(); this._abonnieren(); }
+  }
+
+  connectedCallback() {
+    if (this._hass && !this._abo) this._abonnieren();
+    if (!this._ticker) this._ticker = setInterval(() => this._render(), 30000);
+  }
+
+  disconnectedCallback() {
+    if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
+    if (this._ticker) { clearInterval(this._ticker); this._ticker = null; }
+  }
+
+  async _laden() {
+    if (!this._hass) return;
+    try {
+      this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      this._fehler = null;
+      if (!this._geaendert) this._entwurf = null;
+    } catch (err) {
+      this._fehler = (err && err.message) || String(err);
+    }
+    this._render();
+  }
+
+  _abonnieren() {
+    if (!this._hass?.connection || this._abo) return;
+    this._abo = this._hass.connection.subscribeMessage(() => {
+      clearTimeout(this._neuTimer);
+      this._neuTimer = setTimeout(() => this._laden(), 400);
+    }, { type: `${DOMAIN}/abonnieren` }).catch(() => { this._abo = null; });
+  }
+
+  async _dienst(service, daten = {}) {
+    const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service, service_data: daten, return_response: true });
+    return r?.response;
+  }
+
+  // ------------------------------------------------------------ Zeichnen
+
+  _render() {
+    if (!this._hass) return;
+    if (this._mk.halten(() => this._render())) return;
+    const wurzel = this.shadowRoot;
+    if (!this._gebaut) {
+      wurzel.innerHTML = `<style>${this._css()}</style><ha-card><div id="kopf"></div><div id="klingelt"></div><nav id="tabs" class="tabs"></nav><div id="inhalt" class="inhalt"></div></ha-card>`;
+      this._teile = {};
+      this._gebaut = true;
+    }
+    this._setzen(wurzel.getElementById("kopf"), "kopf", this._kopf());
+    this._setzen(wurzel.getElementById("klingelt"), "klingelt", this._klingeltHtml());
+    this._setzen(wurzel.getElementById("tabs"), "tabs", this._tabsHtml());
+    const inhalt = wurzel.getElementById("inhalt");
+    const teile = this._fehler && !this._d ? [["fehler", this._fehlerHtml()]] : !this._d ? [["laden", `<div class="leer"><ha-icon icon="mdi:progress-clock"></ha-icon><div>Lade Anrufe …</div></div>`]] : this._inhalt();
+    const kennung = `${this._tab}|${teile.map((t) => t[0]).join(",")}`;
+    if (this._teile.__kennung !== kennung) {
+      inhalt.innerHTML = teile.map(([id]) => `<div data-teil="${id}"></div>`).join("");
+      this._teile = { __kennung: kennung, kopf: this._teile.kopf, klingelt: this._teile.klingelt, tabs: this._teile.tabs };
+    }
+    for (const [id, html] of teile) this._setzen(inhalt.querySelector(`[data-teil="${id}"]`), `t:${id}`, html);
+  }
+
+  /* Bereich nur neu setzen, wenn sich sein HTML geändert hat und niemand gerade darin tippt */
+  _setzen(el, schluessel, html) {
+    if (!el || this._teile[schluessel] === html) return;
+    const aktiv = this.shadowRoot.activeElement;
+    if (aktiv && el.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName)) return;
+    el.innerHTML = html;
+    this._teile[schluessel] = html;
+  }
+
+  _teilNeu(id, html) {
+    const el = this.shadowRoot.querySelector(`#inhalt [data-teil="${id}"]`);
+    if (el && this._teile[`t:${id}`] !== html) { el.innerHTML = html; this._teile[`t:${id}`] = html; }
+  }
+
+  _fehlerHtml() {
+    return `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><div><b>peBs FRITZ!Box-Infos antwortet nicht.</b><br>${esc(this._fehler)}<br><small>Ist die Integration eingerichtet (Einstellungen → Geräte & Dienste)?</small></div></div>`;
+  }
+
+  _kopf() {
+    const d = this._d || {};
+    const titel = this._config?.titel || "peBs FRITZ!Box-Infos";
+    const s = d.status || {};
+    const f = s.fritz || {};
+    const z = d.zaehler || {};
+    const teile = [];
+    if (d.offen) teile.push(z.offen ? `<b>${z.offen} ${z.offen === 1 ? "Rückruf" : "Rückrufe"} offen</b>` : "Kein Rückruf offen");
+    if (z.heute !== undefined) teile.push(`${z.heute} ${z.heute === 1 ? "Anruf" : "Anrufe"} heute`);
+    if (s.letzter_abruf) teile.push(`abgefragt ${esc(this._uhr.vor(s.letzter_abruf))}`);
+    const chips = [];
+    if (d.status) {
+      chips.push(f.fehler ? `<span class="status fehler" title="${esc(f.fehler)}"><ha-icon icon="mdi:router-wireless-off"></ha-icon>FRITZ!Box: Fehler</span>`
+        : `<span class="status gut" title="${esc([f.modell, f.host].filter(Boolean).join(" · "))}"><ha-icon icon="mdi:router-wireless"></ha-icon>${esc(f.modell || "FRITZ!Box")}</span>`);
+      const m = s.monitor || {};
+      if (m.an) chips.push(m.verbunden ? `<span class="status gut" title="Meldung Sekunden nach dem Auflegen"><ha-icon icon="mdi:access-point"></ha-icon>Anrufmonitor</span>`
+        : `<span class="status warnung" title="${esc(m.fehler || "Noch nicht verbunden")}"><ha-icon icon="mdi:access-point-off"></ha-icon>Anrufmonitor aus</span>`);
+      if (s.ruhe_bis) chips.push(`<span class="status info" title="Meldungen kommen danach"><ha-icon icon="mdi:weather-night"></ha-icon>Ruhezeit bis ${esc(this._uhr.uhrzeit(s.ruhe_bis))}</span>`);
+    }
+    return `<div class="kopf"><div class="kopf-links"><div class="titel"><ha-icon icon="mdi:phone-classic"></ha-icon><span>${esc(titel)}</span></div>
+      <div class="unter">${teile.join(" · ")}</div>
+      <div class="knoepfe">${chips.join("")}<button type="button" class="knopf flach klein" data-pebs-ak data-aktion="aktualisieren" title="Anrufliste, Telefonbücher und eigene Nummern jetzt von der FRITZ!Box holen"><ha-icon class="pebs-ak-ikon" icon="mdi:refresh"></ha-icon><span>Aktualisieren</span></button></div></div></div>`;
+  }
+
+  _klingeltHtml() {
+    const k = this._d?.klingelt;
+    if (!k) return "";
+    const wer = k.name ? `${k.name} (${k.nummer || "?"})` : (k.nummer || "Nummer unterdrückt");
+    return `<div class="klingelt"><span class="punkt"></span><ha-icon icon="mdi:phone-ring"></ha-icon><span><b>Es klingelt:</b> ${esc(wer)}${k.eigene ? ` · auf ${esc(k.eigene)}` : ""}</span></div>`;
+  }
+
+  _tabsHtml() {
+    const z = this._d?.zaehler || {};
+    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${id === "rueckrufe" && z.offen ? ` <span class="zahl warn">${z.offen}</span>` : ""}${id === "einstellungen" && this._geaendert ? ` <span class="zahl">•</span>` : ""}</button>`).join("");
+  }
+
+  _inhalt() {
+    switch (this._tab) {
+      case "anrufe": return this._tabAnrufe();
+      case "einstellungen": return this._tabEinstellungen();
+      default: return this._tabRueckrufe();
+    }
+  }
+
+  _erkl(id, titel, html) {
+    return `<details class="erkl" data-erkl="${id}"${this._erklAuf.has(id) ? " open" : ""}><summary><ha-icon icon="mdi:information-outline"></ha-icon><span>${titel}</span></summary><div class="erkl-text">${html}</div></details>`;
+  }
+
+  _leer(icon, text) { return `<div class="leer klein"><ha-icon icon="${icon}"></ha-icon><div>${text}</div></div>`; }
+
+  _personen() { return ((this._d?.einstellungen || {}).personen || []).filter((p) => p.aktiv !== false); }
+
+  _name(pid) { return (this._d?.einstellungen?.personen || []).find((p) => p.id === pid)?.name || pid; }
+
+  _personChips(ids, klasse = "") {
+    return (ids || []).map((pid) => `<span class="chip person ${klasse}"><ha-icon icon="mdi:account"></ha-icon>${esc(this._name(pid))}</span>`).join("");
+  }
+
+  // ------------------------------------------------------------ Reiter Rückrufe
+
+  _hinweise() {
+    const d = this._d;
+    const s = d.status || {};
+    const aus = [];
+    if (s.fritz?.fehler) aus.push(`<div class="hinweis-box fehler"><ha-icon icon="mdi:router-wireless-off"></ha-icon><div><b>Die FRITZ!Box antwortet nicht.</b><div>${esc(s.fritz.fehler)}</div><small>Letzter Versuch ${esc(this._uhr.vor(s.fritz.fehler_zeit))}${s.fritz.ok ? ` · zuletzt ok ${esc(this._uhr.vor(s.fritz.ok))}` : ""}</small></div></div>`);
+    if (!this._personen().length) aus.push(`<div class="hinweis-box"><ha-icon icon="mdi:account-question-outline"></ha-icon><div><b>Noch niemand bekommt Meldungen.</b><div>Unter <button type="button" class="link" data-aktion="tab" data-tab="einstellungen">Einstellungen</button> festlegen, wer Meldungen bekommt und wie (App, WhatsApp, E-Mail).</div></div></div>`);
+    if (s.ruhe_bis) aus.push(`<div class="hinweis"><ha-icon icon="mdi:weather-night"></ha-icon><span>Ruhezeit bis ${esc(this._uhr.uhrzeit(s.ruhe_bis))} Uhr – neue Meldungen kommen danach.</span></div>`);
+    return aus.join("");
+  }
+
+  _tabRueckrufe() {
+    const d = this._d;
+    const offen = d.offen || [];
+    const personen = this._personen();
+    if (this._person !== "alle" && !personen.some((p) => p.id === this._person)) this._person = "alle";
+    const liste = this._person === "alle" ? offen : offen.filter((r) => (r.fuer || []).includes(this._person));
+    const filter = personen.length > 1 ? `<div class="pchips"><button type="button" class="pchip${this._person === "alle" ? " an" : ""}" data-aktion="person-filter" data-wert="alle">Alle (${offen.length})</button>${personen.map((p) => `<button type="button" class="pchip${this._person === p.id ? " an" : ""}" data-aktion="person-filter" data-wert="${esc(p.id)}">${esc(p.name)} (${offen.filter((r) => (r.fuer || []).includes(p.id)).length})</button>`).join("")}</div>` : "";
+    const teile = [["hinweise", this._hinweise()], ["filter", filter],
+      ["liste", liste.length ? `<div class="liste">${liste.map((r) => this._rueckrufHtml(r)).join("")}</div>` : this._leer("mdi:phone-check", offen.length ? "Für diese Person ist nichts offen." : "Kein Rückruf offen – alles erledigt.")]];
+    const erledigt = d.erledigt || [];
+    if (erledigt.length) {
+      const id = "erledigt";
+      teile.push(["erledigt", `<details class="abschnitt" data-erkl="${id}"${this._erklAuf.has(id) ? " open" : ""}><summary><ha-icon icon="mdi:history"></ha-icon><span>Erledigt in den letzten 14 Tagen (${erledigt.length})</span></summary><div class="liste">${erledigt.map((r) => this._erledigtHtml(r)).join("")}</div></details>`]);
+    }
+    teile.push(["erkl", this._erklRueckrufe()]);
+    return teile;
+  }
+
+  _meldeStand(r) {
+    const e = this._d?.einstellungen || {};
+    const zeilen = [];
+    if (r.still_uebernommen) zeilen.push(`<span>Beim ersten Abruf bzw. nach einer Pause übernommen – ohne Meldung.</span>`);
+    if (r.melden_ab) zeilen.push(`<span class="orange"><ha-icon icon="mdi:weather-night"></ha-icon>Meldung kommt ${esc(this._uhr.wann(r.melden_ab))} Uhr (Ruhezeit).</span>`);
+    const kanaele = r.kanaele || {};
+    const wege = Object.entries(kanaele).map(([pid, k]) => {
+      const t = Object.entries(k || {}).map(([kanal, w]) => {
+        const [name] = KANAL[kanal] || [kanal];
+        return w === "ok" ? `<span class="gruen">${esc(name)} ✓</span>` : `<span class="rot" title="${esc(w)}">${esc(name)} ✗</span>`;
+      }).join(", ");
+      return `${esc(this._name(pid))} (${t})`;
+    });
+    if (r.gemeldet && wege.length) zeilen.push(`<span><ha-icon icon="mdi:send-check-outline"></ha-icon>Gemeldet ${esc(this._uhr.wann(r.gemeldet))}: ${wege.join(" · ")}</span>`);
+    const fehler = Object.values(kanaele).flatMap((k) => Object.values(k || {})).filter((w) => w !== "ok");
+    if (fehler.length) zeilen.push(`<span class="rot klein">${esc(fehler[0])}</span>`);
+    if (r.spaeter_bis) zeilen.push(`<span class="akzent"><ha-icon icon="mdi:alarm-snooze"></ha-icon>Erinnerung ${esc(this._uhr.wann(r.spaeter_bis))} Uhr.</span>`);
+    else if (r.gemeldet && !r.still_uebernommen && Number(e.erinnern_nach_min) > 0 && Number(r.erinnert || 0) < Number(e.erinnern_max || 0)) {
+      const um = new Date(new Date(r.gemeldet).getTime() + Number(e.erinnern_nach_min) * 60000).toISOString();
+      zeilen.push(`<span><ha-icon icon="mdi:alarm"></ha-icon>Erinnerung ${esc(this._uhr.wann(um))} Uhr, falls noch offen.</span>`);
+    }
+    return zeilen.length ? `<div class="stand-zeilen">${zeilen.join("")}</div>` : "";
+  }
+
+  _rueckrufHtml(r) {
+    const [artText, icon, farbe] = ART[r.art] || ["Anruf", "mdi:phone", "grau"];
+    const wer = r.name || r.anzeige || "Nummer unterdrückt";
+    const mehr = this._mehr.has(r.id);
+    const unter = [artText, `${this._uhr.wann(r.letzte)} Uhr`];
+    if (r.eigene_anzeige) unter.push(`auf ${r.eigene_anzeige}`);
+    if (r.nachricht) unter.push("Nachricht auf dem AB");
+    const versuche = (r.versuche || []).length ? `<div class="klein orange"><ha-icon icon="mdi:phone-outgoing"></ha-icon>${r.versuche.length === 1 ? "Ein Rückrufversuch" : `${r.versuche.length} Rückrufversuche`} ohne Gespräch: ${r.versuche.map((v) => `${esc(this._uhr.wann(v.zeit))}${v.geraet ? ` (${esc(v.geraet)})` : ""}`).join(", ")}</div>` : "";
+    const notiz = r.notiz ? `<div class="notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon>${esc(r.notiz)}</div>` : "";
+    const text = PebsWeitergeben.text(`${artText}: ${r.wer}`, `${this._uhr.wann(r.letzte)} Uhr${r.anzahl > 1 ? ` (${r.anzahl} Anrufe)` : ""}`, r.eigene_anzeige ? `angerufen auf ${r.eigene_anzeige}` : "", (r.fuer_namen || []).length ? `für ${namen(r.fuer_namen)}` : "", r.notiz ? `Notiz: ${r.notiz}` : "");
+    return `<div class="rr f-${farbe}" data-id="${esc(r.id)}">
+      <div class="rr-kopf"><ha-icon class="rr-icon" icon="${icon}"></ha-icon><div class="rr-text">
+        <div class="rr-wer"><b>${esc(wer)}</b>${r.name && r.anzeige ? ` <span class="nummer">${esc(r.anzeige)}</span>` : ""}${r.nummer_art ? ` <span class="chip">${esc(r.nummer_art)}</span>` : ""}${r.anzahl > 1 ? ` <span class="chip warnung">${r.anzahl}×</span>` : ""}</div>
+        <div class="rr-unter">${esc(unter.join(" · "))}</div>
+        <div class="rr-fuer">für ${this._personChips(r.fuer)} <small title="${esc(r.quelle_text || "")}">${esc(r.grund || "")}</small></div>
+        ${this._meldeStand(r)}${versuche}${notiz}
+      </div></div>
+      <div class="knoepfe">
+        ${r.tel ? `<a class="knopf klein" href="${esc(r.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a>` : ""}
+        <button type="button" class="knopf klein ${r.tel ? "flach" : ""}" data-aktion="rr" data-was="erledigt" data-id="${esc(r.id)}"><ha-icon icon="mdi:phone-check"></ha-icon><span>Erledigt</span></button>
+        <button type="button" class="knopf klein flach" data-aktion="rr" data-was="spaeter" data-id="${esc(r.id)}" title="Meldung weg, in 2 Stunden noch einmal erinnern"><ha-icon icon="mdi:alarm-snooze"></ha-icon><span>In 2 Std.</span></button>
+        <button type="button" class="knopf klein flach" data-aktion="mehr" data-id="${esc(r.id)}"><ha-icon icon="${mehr ? "mdi:chevron-up" : "mdi:dots-horizontal"}"></ha-icon><span>${mehr ? "Weniger" : "Mehr"}</span></button>
+      </div>
+      ${mehr ? this._mehrHtml(r) : ""}
+      ${PebsWeitergeben.knoepfe(this, { id: `fritz-rr-${r.id}`, titel: `Rückruf: ${r.wer}`, text, quelle: HERKUNFT, aufgabe: `Zurückrufen: ${r.wer}`, geplant: this._uhr.tag(new Date().toISOString()) }, { kompakt: true })}
+    </div>`;
+  }
+
+  _mehrHtml(r) {
+    const personen = this._personen();
+    const id = esc(r.id);
+    const zuordnen = personen.length > 1 ? `<div class="mehr-zeile"><span class="mehr-titel">Wer ruft zurück?</span>${personen.map((p) => `<button type="button" class="knopf klein ${r.fuer?.length === 1 && r.fuer[0] === p.id ? "" : "flach"}" data-aktion="rr" data-was="uebernehmen" data-person="${esc(p.id)}" data-id="${id}"><ha-icon icon="mdi:account-check-outline"></ha-icon><span>${esc(p.name)}</span></button>`).join("")}<button type="button" class="knopf klein flach" data-aktion="rr" data-was="zuordnen" data-alle="1" data-id="${id}" title="Allen Personen melden"><ha-icon icon="mdi:account-multiple-outline"></ha-icon><span>Alle</span></button></div>` : "";
+    const immer = r.anzeige && personen.length ? `<div class="mehr-zeile"><span class="mehr-titel">Diese Nummer künftig</span>${personen.map((p) => `<button type="button" class="knopf klein flach" data-aktion="rr" data-was="immer" data-person="${esc(p.id)}" data-id="${id}" title="Anrufe von ${esc(r.anzeige)} immer an ${esc(p.name)} melden"><ha-icon icon="mdi:pin-outline"></ha-icon><span>immer an ${esc(p.name)}</span></button>`).join("")}${r.regel ? `<span class="klein">Regel: ${r.regel.ignorieren ? "nie melden" : `immer an ${esc(namen(r.regel.personen_namen))}`}</span>` : ""}</div>` : "";
+    const frage = this._frage === r.id ? `<div class="frage"><b>${esc(r.wer)} künftig nie mehr melden?</b> <small>In den Einstellungen unter „Festgelegte Nummern“ wieder zu löschen.</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="rr" data-was="sperren" data-id="${id}">Nie mehr melden</button><button type="button" class="knopf klein flach" data-aktion="frage-nein">Abbrechen</button></div></div>` : "";
+    const wert = this._notiz[r.id] ?? r.notiz ?? "";
+    return `<div class="mehr">
+      ${zuordnen}${immer}
+      <div class="mehr-zeile"><span class="mehr-titel">Notiz</span><input class="feld" type="text" data-notiz="${id}" value="${esc(wert)}" placeholder="z. B. Handwerker, wegen Termin" autocomplete="off"><button type="button" class="knopf klein flach" data-aktion="notiz" data-id="${id}"><ha-icon icon="mdi:content-save-outline"></ha-icon><span>Speichern</span></button></div>
+      <div class="mehr-zeile">
+        ${r.anzeige ? `<button type="button" class="knopf klein flach" data-aktion="waehlen" data-nummer="${esc(r.norm)}" title="Die FRITZ!Box ruft dein Telefon an und wählt nach dem Abnehmen die Nummer (Wählhilfe)"><ha-icon icon="mdi:phone-dial-outline"></ha-icon><span>Über die FRITZ!Box wählen</span></button>` : ""}
+        <button type="button" class="knopf klein flach" data-aktion="rr" data-was="ignorieren" data-id="${id}"><ha-icon icon="mdi:close-circle-outline"></ha-icon><span>Kein Rückruf nötig</span></button>
+        ${r.anzeige ? `<button type="button" class="knopf klein flach" data-aktion="frage" data-id="${id}"><ha-icon icon="mdi:phone-cancel"></ha-icon><span>Nie mehr melden</span></button>` : ""}
+      </div>${frage}
+    </div>`;
+  }
+
+  _erledigtHtml(r) {
+    const [artText, icon, farbe] = ART[r.art] || ["Anruf", "mdi:phone", "grau"];
+    return `<div class="rr erledigt f-${farbe}" data-id="${esc(r.id)}"><div class="rr-kopf"><ha-icon class="rr-icon" icon="${icon}"></ha-icon><div class="rr-text">
+      <div class="rr-wer"><b>${esc(r.name || r.anzeige || "Nummer unterdrückt")}</b>${r.name && r.anzeige ? ` <span class="nummer">${esc(r.anzeige)}</span>` : ""} <span class="chip gut">${esc(r.status_text || r.status)}</span></div>
+      <div class="rr-unter">${esc(artText)} ${esc(this._uhr.wann(r.letzte))} Uhr · ${esc(r.erledigt_text || "")}${r.erledigt_durch ? ` · ${esc(r.erledigt_durch)}` : ""} · ${esc(this._uhr.wann(r.erledigt))}</div></div>
+      <button type="button" class="knopf klein flach" data-aktion="rr" data-was="wieder_oeffnen" data-id="${esc(r.id)}"><ha-icon icon="mdi:restore"></ha-icon><span>Wieder offen</span></button></div></div>`;
+  }
+
+  _erklRueckrufe() {
+    return this._erkl("rr-ablauf", "Was passiert bei einem verpassten Anruf?", `<ul>
+      <li>Nach dem Auflegen holt die Integration die Anrufliste der FRITZ!Box – mit eingeschaltetem Anrufmonitor nach wenigen Sekunden, sonst beim nächsten Abruf (Einstellungen → Verbindung).</li>
+      <li>Ein verpasster Anruf oder einer beim Anrufbeantworter wird ein <b>Rückruf</b> für die passende Person (siehe „Wer bekommt die Meldung?“) – per Home-Assistant-App, WhatsApp und E-Mail, je nachdem, was bei der Person eingeschaltet ist, und im peBs Assistent unter „Zu entscheiden“.</li>
+      <li>Ruft dieselbe Nummer innerhalb von 30 Minuten noch einmal an, wird nur die App-Meldung still ersetzt („2 verpasste Anrufe“) – kein zweites WhatsApp und keine zweite E-Mail.</li>
+      <li>In der <b>Ruhezeit</b> kommt nichts – die Meldung folgt am Ende der Ruhezeit mit allen Anrufen.</li>
+      <li>Ist der Rückruf nach der eingestellten Zeit noch offen, kommt eine <b>Erinnerung</b> aufs Handy.</li></ul>`)
+      + this._erkl("rr-zuordnung", "Wer bekommt die Meldung?", `<p>Der Reihe nach – das Erste, das passt, gilt:</p><ol>
+      <li><b>Festgelegt</b>: „immer an …“ bzw. „Nie mehr melden“ für diese Nummer (unter „Mehr“ oder in der Anrufliste).</li>
+      <li><b>Angerufene Nummer</b>: gehört die eigene Rufnummer, auf der angerufen wurde, nur einer Person (Einstellungen → Zuordnung).</li>
+      <li><b>Telefonbuch</b>: steht der Anrufer in einem Telefonbuch der FRITZ!Box, das einer Person zugeordnet ist.</li>
+      <li><b>Frühere Gespräche</b>: wer mit dieser Nummer zuletzt auf seinem Telefon (Mobilteil) gesprochen hat – dafür die Telefone den Personen zuordnen.</li>
+      <li><b>Name</b>: enthält der Name im Telefonbuch ein Stichwort einer Person (z. B. „Arbeit Anna“).</li>
+      <li>Sonst ist es <b>nicht ableitbar</b> – dann bekommen es alle mit Haken bei „bekommt Unklares“, also meist beide.</li></ol>
+      <p>Bei „an beide“ hat die App-Meldung den Knopf <b>Mache ich</b>: wer ihn tippt, übernimmt – beim anderen verschwindet die Meldung.</p>`)
+      + this._erkl("rr-knoepfe", "Knöpfe in der Handy-Meldung und hier", `<ul>
+      <li><b>Zurückrufen</b> öffnet die Telefon-App mit der Nummer. <b>Erledigt</b> hakt ab, <b>Mache ich</b> übernimmt (bei „an beide“), <b>In 2 Std.</b> nimmt die Meldung weg und erinnert später.</li>
+      <li><b>Von selbst erledigt</b>: Wird über die FRITZ!Box zurückgerufen und jemand geht ran, oder ruft die Nummer wieder an und jemand nimmt ab, ist der Rückruf erledigt und die Meldungen verschwinden. Ein Rückrufversuch ohne Gespräch steht nur dabei. Wer vom Handy zurückruft, hakt selbst ab – hier, in der App-Meldung, in der To-do-Liste „Rückrufe“ oder im peBs Assistent.</li>
+      <li>Unter <b>Mehr</b>: wer zurückruft, „immer an …“ für diese Nummer, Notiz, <b>Über die FRITZ!Box wählen</b> (die Box klingelt dein Telefon an und wählt nach dem Abnehmen – die Wählhilfe muss in der FRITZ!Box eingeschaltet sein), kein Rückruf nötig, nie mehr melden.</li>
+      <li>Nach sieben Tagen ohne Rückruf fällt ein Eintrag von selbst aus der Liste (einstellbar).</li></ul>`);
+  }
+
+  // ------------------------------------------------------------ Reiter Anrufliste
+
+  _anrufListe() {
+    const q = norm(this._suche.trim());
+    const qz = ziffern(this._suche);
+    const alle = (this._d?.anrufe || []).filter((a) => this._art === "alle" || a.art === this._art)
+      .filter((a) => !q || norm(`${a.name} ${a.anzeige} ${a.geraet}`).includes(q) || (qz.length >= 3 && String(a.norm || "").includes(qz)));
+    if (!alle.length) return this._leer("mdi:phone-off", q || this._art !== "alle" ? "Nichts gefunden." : "Noch keine Anrufe gelesen.");
+    let tag = "";
+    const zeilen = [];
+    for (const a of alle.slice(0, this._anzahl)) {
+      const t = this._uhr.tagText(a.zeit);
+      if (t !== tag) { tag = t; zeilen.push(`<div class="tag-kopf">${esc(t.charAt(0).toUpperCase() + t.slice(1))}</div>`); }
+      zeilen.push(this._anrufHtml(a));
+    }
+    const mehr = alle.length > this._anzahl ? `<div class="knoepfe"><button type="button" class="knopf flach klein" data-aktion="anrufe-mehr">Mehr anzeigen (${alle.length - this._anzahl} weitere)</button></div>` : "";
+    return `<div class="anrufe">${zeilen.join("")}</div>${mehr}`;
+  }
+
+  _tabAnrufe() {
+    const arten = [["alle", "Alle"], ["verpasst", "Verpasst"], ["ab", "AB"], ["angenommen", "Angenommen"], ["ausgehend", "Ausgehend"], ["abgewiesen", "Abgewiesen"]];
+    const filter = `<div class="pchips">${arten.map(([id, t]) => `<button type="button" class="pchip${this._art === id ? " an" : ""}" data-aktion="art" data-wert="${id}">${t}</button>`).join("")}</div>
+      <label class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" data-feld="suche" value="${esc(this._suche)}" placeholder="Name oder Nummer suchen" autocomplete="off"></label>`;
+    return [["filter", filter], ["liste", this._anrufListe()], ["erkl", this._erklAnrufe()]];
+  }
+
+  _anrufHtml(a) {
+    const [artText, icon, farbe] = ART[a.art] || ["Anruf", "mdi:phone", "grau"];
+    const auf = this._auf.has(a.schluessel);
+    const wer = a.name || a.anzeige || "Nummer unterdrückt";
+    const zu = a.zuordnung;
+    const offen = (this._d?.offen || []).some((r) => r.id === a.rueckruf);
+    const rechts = [a.dauer_min > 0 ? `${a.dauer_min} Min.` : "", this._uhr.uhrzeit(a.zeit)].filter(Boolean).join(" · ");
+    const details = [];
+    if (a.eigene_anzeige) details.push(`${a.art === "ausgehend" ? "von" : "auf"} ${a.eigene_anzeige}`);
+    if (a.geraet) details.push(a.geraet);
+    if (a.nummer_art && a.anzeige) details.push(a.nummer_art);
+    if ((a.telefonbuch || []).length) details.push(`im Telefonbuch „${a.telefonbuch.join("“, „")}“`);
+    let unten = "";
+    if (auf) {
+      const personen = this._personen();
+      const regel = a.anzeige ? (this._d?.regeln || []).find((r) => r.nummer === a.norm) : null;
+      const regeln = a.anzeige && a.art !== "ausgehend" ? `<div class="mehr-zeile"><span class="mehr-titel">Diese Nummer</span>${personen.map((p) => `<button type="button" class="knopf klein ${regel && !regel.ignorieren && regel.personen?.length === 1 && regel.personen[0] === p.id ? "" : "flach"}" data-aktion="regel" data-nummer="${esc(a.norm)}" data-name="${esc(a.name || "")}" data-person="${esc(p.id)}"><ha-icon icon="mdi:pin-outline"></ha-icon><span>immer an ${esc(p.name)}</span></button>`).join("")}
+        <button type="button" class="knopf klein ${regel?.ignorieren ? "" : "flach"}" data-aktion="regel" data-nummer="${esc(a.norm)}" data-name="${esc(a.name || "")}" data-ignorieren="1"><ha-icon icon="mdi:phone-cancel"></ha-icon><span>nie melden</span></button>
+        ${regel ? `<button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(a.norm)}" data-loeschen="1"><ha-icon icon="mdi:pin-off-outline"></ha-icon><span>Regel löschen</span></button>` : ""}</div>` : "";
+      unten = `<div class="mehr">${zu ? `<div class="klein">${zu.ignorieren ? "Wird nicht gemeldet" : `Meldung an ${esc(namen(zu.namen))}`} – ${esc(zu.grund)}</div>` : ""}${regeln}
+        <div class="knoepfe">${a.tel ? `<a class="knopf klein" href="${esc(a.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a><button type="button" class="knopf klein flach" data-aktion="waehlen" data-nummer="${esc(a.norm)}"><ha-icon icon="mdi:phone-dial-outline"></ha-icon><span>Über die FRITZ!Box wählen</span></button>` : ""}</div>
+        ${PebsWeitergeben.knoepfe(this, { id: `fritz-anruf-${a.schluessel}`, titel: `${artText}: ${wer}`, text: PebsWeitergeben.text(`${this._uhr.wann(a.zeit)} Uhr`, a.anzeige && a.name ? a.anzeige : "", details.join(", "), a.dauer_min > 0 ? `${a.dauer_min} Min.` : ""), quelle: HERKUNFT, aufgabe: `Zurückrufen: ${wer}` }, { kompakt: true })}</div>`;
+    }
+    return `<div class="anruf f-${farbe}${auf ? " auf" : ""}">
+      <button type="button" class="anruf-zeile" data-aktion="anruf-auf" data-key="${esc(a.schluessel)}">
+        <ha-icon class="a-icon" icon="${icon}" title="${esc(artText)}"></ha-icon>
+        <span class="a-text"><span class="a-wer">${esc(wer)}${a.name && a.anzeige ? ` <span class="nummer">${esc(a.anzeige)}</span>` : ""}</span>
+        <span class="a-unter">${esc([artText, ...details].join(" · "))}</span>
+        ${zu && !zu.ignorieren && ["verpasst", "ab", "abgewiesen"].includes(a.art) ? `<span class="a-fuer">→ ${esc(namen(zu.namen))}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : a.rueckruf ? ` <span class="chip gut">erledigt</span>` : ""}</span>` : ""}
+        ${zu?.ignorieren ? `<span class="a-fuer"><span class="chip">wird nicht gemeldet</span></span>` : ""}</span>
+        <span class="a-zeit">${esc(rechts)}</span>
+      </button>${unten}</div>`;
+  }
+
+  _erklAnrufe() {
+    return this._erkl("an-liste", "Was steht in der Anrufliste?", `<ul>
+      <li>Alle Anrufe der letzten 14 Tage aus der FRITZ!Box: verpasst (rot), beim Anrufbeantworter (orange), angenommen (grün), ausgehend (blau), abgewiesen (grau). Interne Gespräche zwischen den Telefonen fehlen.</li>
+      <li>Bei eingehenden Anrufen steht, wer die Meldung bekommt bzw. bekommen würde – angetippt auch, warum.</li>
+      <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung) oder die Regel wieder löschen. Festgelegte Nummern stehen auch in den Einstellungen.</li>
+      <li>Die Suche findet Namen, Nummern (auch Teile) und Telefone.</li></ul>`);
+  }
+
+  // ------------------------------------------------------------ Reiter Einstellungen
+
+  _ent() {
+    if (!this._entwurf) this._entwurf = JSON.parse(JSON.stringify(this._d?.einstellungen || {}));
+    return this._entwurf;
+  }
+
+  _tabEinstellungen() {
+    const e = this._ent();
+    const d = this._d;
+    return [
+      ["personen", this._personenHtml(e, d)],
+      ["zuordnung", this._zuordnungHtml(e, d)],
+      ["melden", this._meldenHtml(e)],
+      ["verbindung", this._verbindungHtml(e, d)],
+      ["speichern", `<div class="speicherleiste${this._geaendert ? " geaendert" : ""}"><button type="button" class="knopf" data-aktion="speichern"><ha-icon icon="mdi:content-save-outline"></ha-icon><span>Speichern</span></button>${this._geaendert ? `<button type="button" class="knopf flach" data-aktion="verwerfen"><ha-icon icon="mdi:undo"></ha-icon><span>Verwerfen</span></button><span class="klein orange">Nicht gespeicherte Änderungen</span>` : `<span class="klein">Alles gespeichert</span>`}</div>`],
+      ["protokoll", this._protokollHtml(d)],
+      ["stand", this._standHtml(d)],
+      ["erkl", this._erklEinstellungen()],
+    ];
+  }
+
+  _personenHtml(e, d) {
+    const apps = d.app_dienste || [];
+    const wa = d.whatsapp || {};
+    const konto = !!e.mail_konto;
+    const karten = (e.personen || []).map((p, i) => {
+      const haPerson = (d.personen_ha || []).find((x) => x.entity_id === p.person);
+      const vorschlag = new Set(haPerson?.app_vorschlag || []);
+      const waVorschlag = (wa.ziele || []).find((z) => norm(z.name) === norm(p.name) && ziffern(z.nummer) !== ziffern(p.whatsapp));
+      return `<div class="person-karte${p.aktiv === false ? " aus" : ""}">
+        <div class="pk-kopf"><ha-icon icon="mdi:account-circle-outline"></ha-icon><input class="feld name" type="text" data-e="personen.${i}.name" value="${esc(p.name)}" placeholder="Name" autocomplete="off">
+          <label class="schalter"><input type="checkbox" data-e="personen.${i}.aktiv" data-typ="bool"${p.aktiv !== false ? " checked" : ""}><span>bekommt Meldungen</span></label>
+          <button type="button" class="knopf klein flach" data-aktion="person-weg" data-p="${i}" title="Person entfernen"><ha-icon icon="mdi:delete-outline"></ha-icon></button></div>
+        <div class="pk-zeile"><span class="pk-titel"><ha-icon icon="mdi:cellphone"></ha-icon>Home-Assistant-App</span><div class="chips">${apps.length ? apps.map((a) => `<label class="wahl${(p.app || []).includes(a.dienst) ? " an" : ""}"><input type="checkbox" data-aktion="app-wahl" data-p="${i}" data-dienst="${esc(a.dienst)}"${(p.app || []).includes(a.dienst) ? " checked" : ""}><span>${esc(a.name)}${vorschlag.has(a.dienst) ? " ★" : ""}</span></label>`).join("") : `<span class="klein">Keine Handys mit der Home-Assistant-App gefunden.</span>`}</div></div>
+        <div class="pk-zeile"><span class="pk-titel"><ha-icon icon="mdi:whatsapp"></ha-icon>WhatsApp</span>
+          <label class="schalter"><input type="checkbox" data-e="personen.${i}.whatsapp_an" data-typ="bool"${p.whatsapp_an ? " checked" : ""}${wa.weg ? "" : " disabled"}><span>an</span></label>
+          <input class="feld" type="tel" data-e="personen.${i}.whatsapp" value="${esc(p.whatsapp || "")}" placeholder="49170…" autocomplete="off">
+          ${waVorschlag ? `<button type="button" class="knopf klein flach" data-aktion="wa-nummer" data-p="${i}" data-nummer="${esc(waVorschlag.nummer)}">Nummer aus WhatsApp Bridge: ${esc(waVorschlag.nummer)}</button>` : ""}
+          ${wa.weg ? "" : `<span class="klein orange">Keine WhatsApp-Integration (WhatsApp Bridge) gefunden.</span>`}</div>
+        <div class="pk-zeile"><span class="pk-titel"><ha-icon icon="mdi:email-outline"></ha-icon>E-Mail</span>
+          <label class="schalter"><input type="checkbox" data-e="personen.${i}.mail_an" data-typ="bool"${p.mail_an ? " checked" : ""}><span>an</span></label>
+          <input class="feld" type="email" data-e="personen.${i}.mail" value="${esc(p.mail || "")}" placeholder="name@beispiel.de" autocomplete="off">
+          ${konto ? "" : `<span class="klein orange">Erst unten unter „Verbindung“ ein E-Mail-Konto wählen.</span>`}</div>
+        <div class="pk-zeile"><label class="schalter"><input type="checkbox" data-e="personen.${i}.assistent" data-typ="bool"${p.assistent !== false ? " checked" : ""}><span>Rückrufe im peBs Assistent zeigen</span></label>
+          <label class="schalter"><input type="checkbox" data-e="personen.${i}.rueckfall" data-typ="bool"${p.rueckfall !== false ? " checked" : ""}><span>bekommt Unklares (nicht ableitbar)</span></label></div>
+        <div class="pk-zeile"><span class="pk-titel"><ha-icon icon="mdi:tag-text-outline"></ha-icon>Stichwörter</span><input class="feld breit" type="text" data-e="personen.${i}.woerter" data-typ="liste" value="${esc((p.woerter || []).join(", "))}" placeholder="z. B. Anna, Arbeit Anna" autocomplete="off"><span class="klein">im Namen des Anrufers → an diese Person</span></div>
+        <div class="pk-zeile"><span class="pk-titel"><ha-icon icon="mdi:send-check-outline"></ha-icon>Test</span>
+          ${["alle", "app", "whatsapp", "mail"].map((k) => `<button type="button" class="knopf klein flach" data-aktion="test" data-person="${esc(p.id)}" data-kanal="${k}"${this._geaendert || !p.id ? " disabled" : ""}>${k === "alle" ? "Alle Kanäle" : esc(KANAL[k][0])}</button>`).join("")}
+          ${this._geaendert ? `<span class="klein">erst speichern</span>` : ""}</div>
+      </div>`;
+    }).join("");
+    const frei = (d.personen_ha || []).filter((x) => !(e.personen || []).some((p) => p.person === x.entity_id));
+    const neu = `<div class="pk-neu"><select class="auswahl" data-feld="neue-person"><option value="">Person aus Home Assistant …</option>${frei.map((x) => `<option value="${esc(x.entity_id)}"${this._neuePerson === x.entity_id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="__frei"${this._neuePerson === "__frei" ? " selected" : ""}>Ohne Person (nur Name)</option></select><button type="button" class="knopf klein" data-aktion="person-neu"><ha-icon icon="mdi:account-plus-outline"></ha-icon><span>Hinzufügen</span></button></div>`;
+    return `<h4><ha-icon icon="mdi:account-multiple-outline"></ha-icon>Wer bekommt Meldungen?</h4>${karten || this._leer("mdi:account-off-outline", "Noch niemand eingetragen.")}${neu}`;
+  }
+
+  _zuordChips(art, key, ids) {
+    const personen = (this._ent().personen || []).filter((p) => p.aktiv !== false && p.id);
+    return personen.map((p) => `<button type="button" class="pchip klein${(ids || []).includes(p.id) ? " an" : ""}" data-aktion="zuord" data-art="${art}" data-key="${esc(key)}" data-pid="${esc(p.id)}">${esc(p.name)}</button>`).join("");
+  }
+
+  _zuordnungHtml(e, d) {
+    const nummern = d.eigene_nummern || [];
+    const tb = d.telefonbuecher || [];
+    const geraete = d.geraete || [];
+    const zeile = (titel, unter, art, key, ids) => `<tr><td>${titel}${unter ? `<br><small>${unter}</small>` : ""}</td><td class="zuord">${this._zuordChips(art, key, ids)}<small>${(ids || []).length ? "" : "alle / gemeinsam"}</small></td></tr>`;
+    const tN = nummern.length ? nummern.map((n) => zeile(esc(n.anzeige), esc(n.name || ""), "nummern", n.nummer, (e.nummern || {})[n.nummer])).join("") : `<tr><td colspan="2"><small>Noch nicht gelesen.</small></td></tr>`;
+    const tT = tb.length ? tb.map((b) => zeile(esc(b.name), `${b.anzahl} Kontakte`, "telefonbuecher", String(b.id), (e.telefonbuecher || {})[String(b.id)])).join("") : `<tr><td colspan="2"><small>Noch nicht gelesen.</small></td></tr>`;
+    const tG = geraete.length ? geraete.map((g) => zeile(esc(g), "", "geraete", g, (e.geraete || {})[g])).join("") : `<tr><td colspan="2"><small>Erscheinen, sobald darauf telefoniert wurde.</small></td></tr>`;
+    const regeln = (d.regeln || []).map((r) => `<tr><td>${esc(r.anzeige)}${r.name ? `<br><small>${esc(r.name)}</small>` : ""}</td><td>${r.ignorieren ? `<span class="chip">nie melden</span>` : `immer an ${esc(namen(r.personen_namen))}`}</td><td><button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(r.nummer)}" data-loeschen="1" title="Regel löschen"><ha-icon icon="mdi:delete-outline"></ha-icon></button></td></tr>`).join("");
+    return `<h4><ha-icon icon="mdi:sitemap-outline"></ha-icon>Zuordnung <small>– wem gehört was? Ohne Auswahl gilt es für alle.</small></h4>
+      <div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Eigene Rufnummern</th><th>gehört</th></tr></thead><tbody>${tN}</tbody></table></div>
+      <div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Telefonbücher der FRITZ!Box</th><th>Kontakte von</th></tr></thead><tbody>${tT}</tbody></table></div>
+      <div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Telefone</th><th>gehört</th></tr></thead><tbody>${tG}</tbody></table></div>
+      ${regeln ? `<div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Festgelegte Nummern</th><th></th><th></th></tr></thead><tbody>${regeln}</tbody></table></div>` : ""}`;
+  }
+
+  _meldenHtml(e) {
+    const m = e.melden || {};
+    const zahl = (pfad, wert, min, max, breite = 70) => `<input class="feld zahl" type="number" inputmode="numeric" min="${min}" max="${max}" data-e="${pfad}" data-typ="zahl" value="${esc(wert ?? "")}" style="width:${breite}px">`;
+    return `<h4><ha-icon icon="mdi:bell-outline"></ha-icon>Was wird gemeldet?</h4>
+      <div class="raster">${MELDEN.map(([k, t, u]) => `<label class="schalter"><input type="checkbox" data-e="melden.${k}" data-typ="bool"${m[k] ? " checked" : ""}><span>${esc(t)}<br><small>${esc(u)}</small></span></label>`).join("")}</div>
+      <h4><ha-icon icon="mdi:alarm"></ha-icon>Erinnerung und Ruhezeit</h4>
+      <div class="formular">
+        <label>Erinnern nach ${zahl("erinnern_nach_min", e.erinnern_nach_min, 0, 2880)} Minuten, höchstens ${zahl("erinnern_max", e.erinnern_max, 0, 5, 56)}-mal <small>(0 = nie)</small></label>
+        <label class="schalter"><input type="checkbox" data-e="ruhe_an" data-typ="bool"${e.ruhe_an ? " checked" : ""}><span>Ruhezeit von <input class="feld zeit" type="time" data-e="ruhe_von" value="${esc(e.ruhe_von || "22:00")}"> bis <input class="feld zeit" type="time" data-e="ruhe_bis" value="${esc(e.ruhe_bis || "07:00")}"> – Meldungen kommen danach</span></label>
+        <label class="schalter"><input type="checkbox" data-e="auto_erledigt" data-typ="bool"${e.auto_erledigt !== false ? " checked" : ""}><span>Von selbst erledigt, wenn über die FRITZ!Box zurückgerufen wurde oder die Nummer wieder anrief und jemand ranging</span></label>
+        <label>Offene Rückrufe nach ${zahl("ablauf_tage", e.ablauf_tage, 0, 60, 56)} Tagen aus der Liste nehmen <small>(0 = nie)</small></label>
+      </div>`;
+  }
+
+  _verbindungHtml(e, d) {
+    const eintraege = d.fritz_eintraege || [];
+    const konten = d.mail_konten || [];
+    const m = d.status?.monitor || {};
+    return `<h4><ha-icon icon="mdi:lan-connect"></ha-icon>Verbindung</h4>
+      <div class="formular">
+        <label>FRITZ!Box <select class="auswahl" data-e="fritz_eintrag"><option value="">automatisch (FRITZ!Box Tools mit Anrufliste)</option>${eintraege.map((x) => `<option value="${esc(x.entry_id)}"${e.fritz_eintrag === x.entry_id ? " selected" : ""}>${esc(x.titel)} (${esc(x.host)})</option>`).join("")}</select></label>
+        <label class="schalter"><input type="checkbox" data-e="monitor" data-typ="bool"${e.monitor ? " checked" : ""}><span>Anrufmonitor nutzen – Meldung Sekunden nach dem Auflegen ${m.an ? (m.verbunden ? `<span class="status gut">verbunden</span>` : `<span class="status warnung" title="${esc(m.fehler || "")}">nicht verbunden</span>`) : ""}</span></label>
+        ${m.an && !m.verbunden && m.fehler ? `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>${esc(m.fehler)}</span></div>` : ""}
+        <label>Ohne Anrufmonitor die Anrufliste alle <input class="feld zahl" type="number" min="20" max="3600" data-e="abfrage_s" data-typ="zahl" value="${esc(e.abfrage_s ?? 60)}" style="width:76px"> Sekunden holen</label>
+        <label>E-Mails verschicken mit <select class="auswahl" data-e="mail_konto"><option value="">– kein E-Mail-Konto –</option>${konten.map((k) => `<option value="${esc(k.wert)}"${e.mail_konto === k.wert ? " selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label>
+        <label>Tipp auf die Handy-Meldung öffnet <input class="feld breit" type="text" data-e="link" value="${esc(e.link || "")}" placeholder="/dashboard-…/anrufe" autocomplete="off"></label>
+        <label class="schalter"><input type="checkbox" data-e="assistent" data-typ="bool"${e.assistent !== false ? " checked" : ""}><span>Offene Rückrufe im peBs Assistent unter „Zu entscheiden“${d.assistent_da ? "" : ` <small class="orange">(peBs Assistent nicht gefunden)</small>`}</span></label>
+      </div>`;
+  }
+
+  _protokollHtml(d) {
+    const p = (d.protokoll || []).slice(0, 25);
+    if (!p.length) return "";
+    const zeilen = p.map((x) => `<tr><td><small>${esc(this._uhr.wann(x.zeit))}</small></td><td>${esc(x.person || "")}</td><td><ha-icon class="mini" icon="${(KANAL[x.kanal] || ["", "mdi:information-outline"])[1]}"></ha-icon> ${esc((KANAL[x.kanal] || [x.kanal])[0])}</td><td>${x.ok ? `<span class="gruen">✓</span>` : `<span class="rot">✗</span>`} <small>${esc(x.text || "")}</small></td></tr>`).join("");
+    const id = "protokoll";
+    return `<details class="abschnitt" data-erkl="${id}"${this._erklAuf.has(id) ? " open" : ""}><summary><ha-icon icon="mdi:history"></ha-icon><span>Zuletzt gesendet (${p.length})</span></summary><div class="tabelle-rahmen"><table class="tbl"><tbody>${zeilen}</tbody></table></div></details>`;
+  }
+
+  _standHtml(d) {
+    const s = d.status || {};
+    const f = s.fritz || {};
+    const zeile = (titel, x) => `<tr><td>${titel}</td><td>${x?.fehler ? `<span class="rot">✗ ${esc(x.fehler)}</span>` : x?.ok ? `<span class="gruen">✓</span> <small>${esc(this._uhr.vor(x.ok))}</small>` : `<small>noch nicht gelesen</small>`}</td></tr>`;
+    return `<h4><ha-icon icon="mdi:router-wireless"></ha-icon>Stand</h4><div class="tabelle-rahmen"><table class="tbl"><tbody>
+      <tr><td>FRITZ!Box</td><td>${esc([f.modell, f.firmware ? `FRITZ!OS ${f.firmware}` : "", f.host].filter(Boolean).join(" · ") || "–")}${f.eintrag ? `<br><small>Zugang von FRITZ!Box Tools „${esc(f.eintrag)}“</small>` : ""}</td></tr>
+      ${zeile("Anrufliste", f)}${zeile("Telefonbücher", s.telefonbuch)}${zeile("Eigene Nummern", s.nummern)}
+      <tr><td>Nächster Abruf</td><td><small>${esc(s.naechster_abruf ? `${this._uhr.uhrzeit(s.naechster_abruf)} Uhr` : "–")}</small></td></tr>
+      </tbody></table></div><div class="stand">peBs FRITZ!Box-Infos ${VERSION}</div>`;
+  }
+
+  _erklEinstellungen() {
+    return this._erkl("ei-personen", "Personen und Kanäle", `<ul>
+      <li><b>Home-Assistant-App</b>: Meldung mit den Knöpfen Zurückrufen, Erledigt und Mache ich bzw. In 2 Std. Ein ★ markiert das Handy, das zur Person in Home Assistant gehört. Erinnerungen kommen nur über die App.</li>
+      <li><b>WhatsApp</b> geht über die Integration WhatsApp Bridge – Nummer mit Ländervorwahl ohne +, z. B. 49170… Läuft die Bridge mit deinem eigenen WhatsApp-Konto, landet eine Nachricht an dich selbst ohne Ton im Chat mit dir selbst.</li>
+      <li><b>E-Mail</b> geht über das Konto einer IMAP-Integration (bei Gmail mit dem App-Passwort, Versand über smtp.gmail.com). Liest der peBs Assistent dasselbe Postfach, sieht er die Mails auch.</li>
+      <li><b>Testmeldung</b> schickt einen erfundenen Anruf über die gewählten Wege – unter „Zuletzt gesendet“ steht, ob es geklappt hat.</li>
+      <li>Ohne Haken bei „bekommt Meldungen“ bleibt die Person eingetragen, bekommt aber nichts.</li></ul>`)
+      + this._erkl("ei-zuordnung", "Zuordnung", `<ul>
+      <li><b>Eigene Rufnummern</b>: Gehört eine Nummer nur einer Person, bekommt sie die Anrufe darauf. Die gemeinsame Nummer ohne Auswahl lassen.</li>
+      <li><b>Telefonbücher</b>: Hat die FRITZ!Box ein eigenes Telefonbuch je Person, gehen Anrufe der Kontakte daraus an diese Person.</li>
+      <li><b>Telefone</b>: Gehört ein Mobilteil einer Person, merkt sich die Integration, wer mit welcher Nummer gesprochen hat – spätere verpasste Anrufe dieser Nummer gehen an diese Person.</li>
+      <li>Alles, was sich so nicht ableiten lässt, bekommen alle mit „bekommt Unklares“.</li></ul>`)
+      + this._erkl("ei-verbindung", "Verbindung zur FRITZ!Box", `<ul>
+      <li>Der Zugang (Adresse, Benutzer, Kennwort) kommt aus der Integration <b>FRITZ!Box Tools</b> – hier gibt es nichts einzutragen. Der Benutzer braucht in der FRITZ!Box das Recht „Sprachnachrichten, Faxnachrichten, FRITZ!App Fon und Anrufliste“.</li>
+      <li>Den <b>Anrufmonitor</b> schaltest du einmal an einem Telefon an der FRITZ!Box mit <b>#96*5*</b> ein (aus: #96*4*). Ohne ihn wird die Anrufliste regelmäßig geholt.</li>
+      <li>Für <b>Über die FRITZ!Box wählen</b> in der FRITZ!Box unter Telefonie → Anrufe → Wählhilfe einschalten und das Telefon wählen.</li>
+      <li>Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung übernommen; nach einer langen Pause (über 12 Stunden alt) ebenso.</li>
+      <li>Für Automationen: Ereignisse <code>pebs_fritzbox_anruf</code> (jeder neue Anruf) und <code>pebs_fritzbox_klingelt</code> (Anrufmonitor), Sensoren „Offene Rückrufe“ und „Letzter Anruf“, To-do-Liste „Rückrufe“.</li></ul>`);
+  }
+
+  // ------------------------------------------------------------ Einstellungen bearbeiten
+
+  _setzeEnt(pfad, wert) {
+    const e = this._ent();
+    const teile = pfad.split(".");
+    let o = e;
+    for (let i = 0; i < teile.length - 1; i++) {
+      const k = /^\d+$/.test(teile[i]) ? Number(teile[i]) : teile[i];
+      if (o[k] === undefined || o[k] === null) o[k] = /^\d+$/.test(teile[i + 1]) ? [] : {};
+      o = o[k];
+    }
+    o[teile[teile.length - 1]] = wert;
+    this._geaendert = true;
+  }
+
+  _geaendertZeigen() {
+    this._setzen(this.shadowRoot.getElementById("tabs"), "tabs", this._tabsHtml());
+    if (this._tab === "einstellungen") this._render();
+  }
+
+  _speicherDaten() {
+    const e = this._ent();
+    const personen = (e.personen || []).map((p) => ({ ...p, id: p.id || slug(p.name) }));
+    const daten = {};
+    for (const k of ["nummern", "telefonbuecher", "geraete", "melden", "erinnern_nach_min", "erinnern_max", "ruhe_an", "ruhe_von", "ruhe_bis", "auto_erledigt", "ablauf_tage", "assistent", "monitor", "abfrage_s", "mail_konto", "link", "fritz_eintrag"]) {
+      if (e[k] !== undefined) daten[k] = e[k];
+    }
+    daten.personen = personen;
+    return daten;
+  }
+
+  // ------------------------------------------------------------ Bedienung
+
+  _aufKlick(e) {
+    const el = e.composedPath().find((x) => x instanceof HTMLElement && x.dataset && x.dataset.aktion);
+    if (!el || !this.shadowRoot.contains(el)) return;
+    const a = el.dataset.aktion;
+    if (el.tagName === "INPUT" && a !== "app-wahl") return;
+    if (a === "tab") { this._tab = el.dataset.tab; this._render(); return; }
+    if (a === "aktualisieren") {
+      PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
+        await this._dienst("aktualisieren", { stammdaten: true });
+        await this._laden();
+        const f = this._d?.status?.fritz;
+        return f?.fehler ? f.fehler : true;
+      });
+      return;
+    }
+    if (a === "person-filter") { this._person = el.dataset.wert; this._render(); return; }
+    if (a === "art") { this._art = el.dataset.wert; this._anzahl = 80; this._render(); return; }
+    if (a === "anrufe-mehr") { this._anzahl += 80; this._render(); return; }
+    if (a === "anruf-auf") { const k = el.dataset.key; if (this._auf.has(k)) this._auf.delete(k); else this._auf.add(k); this._teilNeu("liste", this._anrufListe()); return; }
+    if (a === "mehr") { const k = el.dataset.id; if (this._mehr.has(k)) this._mehr.delete(k); else this._mehr.add(k); this._frage = null; this._render(); return; }
+    if (a === "frage") { this._frage = el.dataset.id; this._render(); return; }
+    if (a === "frage-nein") { this._frage = null; this._render(); return; }
+    if (a === "rr") {
+      const daten = { id: el.dataset.id, aktion: el.dataset.was };
+      if (el.dataset.person) daten.person = el.dataset.person;
+      if (el.dataset.alle) { daten.aktion = "zuordnen"; daten.personen = this._personen().map((p) => p.id); }
+      if (daten.aktion === "spaeter") daten.stunden = 2;
+      this._sp.speichern(el, async () => {
+        const r = await this._dienst("rueckruf", daten);
+        if (daten.aktion === "sperren") this._frage = null;
+        await this._laden();
+        return r?.ok === false ? (r.fehler || "Nicht gespeichert") : true;
+      }, daten.aktion === "erledigt" ? { ok: "✓ Erledigt" } : {});
+      return;
+    }
+    if (a === "notiz") {
+      const id = el.dataset.id;
+      this._sp.speichern(el, async () => {
+        await this._dienst("rueckruf", { id, aktion: "notiz", notiz: this._notiz[id] ?? "" });
+        delete this._notiz[id];
+        await this._laden();
+        return true;
+      });
+      return;
+    }
+    if (a === "waehlen") {
+      this._sp.speichern(el, async () => {
+        const r = await this._dienst("waehlen", { nummer: el.dataset.nummer });
+        PebsWeitergeben.meldung(this, el, r?.text || "Die FRITZ!Box wählt.", true);
+        return true;
+      }, { laeuft: "Wird gewählt …", ok: "✓ FRITZ!Box wählt", fehler: "✗ Nicht gewählt" });
+      return;
+    }
+    if (a === "regel") {
+      const daten = { nummer: el.dataset.nummer, name: el.dataset.name || "" };
+      if (el.dataset.ignorieren) daten.ignorieren = true;
+      else if (el.dataset.person) daten.personen = [el.dataset.person];
+      this._sp.speichern(el, async () => {
+        await this._dienst("regel", daten);
+        await this._laden();
+        return true;
+      });
+      return;
+    }
+    if (a === "zuord") {
+      const e2 = this._ent();
+      const art = el.dataset.art;
+      const map = { ...(e2[art] || {}) };
+      const ids = new Set(map[el.dataset.key] || []);
+      if (ids.has(el.dataset.pid)) ids.delete(el.dataset.pid); else ids.add(el.dataset.pid);
+      if (ids.size) map[el.dataset.key] = [...ids]; else delete map[el.dataset.key];
+      this._setzeEnt(art, map);
+      this._geaendertZeigen();
+      return;
+    }
+    if (a === "app-wahl") {
+      const p = this._ent().personen[Number(el.dataset.p)];
+      if (!p) return;
+      const liste = new Set(p.app || []);
+      if (el.checked) liste.add(el.dataset.dienst); else liste.delete(el.dataset.dienst);
+      this._setzeEnt(`personen.${el.dataset.p}.app`, [...liste]);
+      this._geaendertZeigen();
+      return;
+    }
+    if (a === "wa-nummer") {
+      this._setzeEnt(`personen.${el.dataset.p}.whatsapp`, el.dataset.nummer);
+      this._setzeEnt(`personen.${el.dataset.p}.whatsapp_an`, true);
+      this._geaendertZeigen();
+      return;
+    }
+    if (a === "person-weg") {
+      const e2 = this._ent();
+      e2.personen = (e2.personen || []).filter((_, i) => i !== Number(el.dataset.p));
+      this._geaendert = true;
+      this._geaendertZeigen();
+      return;
+    }
+    if (a === "person-neu") {
+      const wahl = this._neuePerson;
+      if (!wahl) return;
+      const e2 = this._ent();
+      const ha = (this._d?.personen_ha || []).find((x) => x.entity_id === wahl);
+      const name = ha ? ha.name : "Neue Person";
+      let id = slug(name) || "person";
+      while ((e2.personen || []).some((p) => p.id === id)) id += "x";
+      const wa = (this._d?.whatsapp?.ziele || []).find((z) => norm(z.name) === norm(name));
+      e2.personen = [...(e2.personen || []), { id, name, person: ha ? ha.entity_id : "", aktiv: true, app: ha ? [...(ha.app_vorschlag || [])] : [], whatsapp: wa ? wa.nummer : "", whatsapp_an: !!wa, mail: "", mail_an: false, assistent: true, rueckfall: true, woerter: ha ? [name.split(/\s+/)[0]] : [] }];
+      this._neuePerson = "";
+      this._geaendert = true;
+      this._geaendertZeigen();
+      return;
+    }
+    if (a === "speichern") {
+      this._sp.speichern(el, async () => {
+        await this._dienst("einstellungen", this._speicherDaten());
+        this._geaendert = false;
+        this._entwurf = null;
+        await this._laden();
+        return true;
+      });
+      return;
+    }
+    if (a === "verwerfen") { this._geaendert = false; this._entwurf = null; this._geaendertZeigen(); this._render(); return; }
+    if (a === "test") {
+      const daten = { person: el.dataset.person, kanal: el.dataset.kanal };
+      this._sp.speichern(el, async () => {
+        const r = await this._dienst("test", daten);
+        await this._laden();
+        const fehler = Object.entries(r?.ergebnisse || {}).filter(([, w]) => w !== "ok").map(([k, w]) => `${k.split(":")[0]}: ${w}`);
+        return fehler.length ? fehler.join(" · ") : true;
+      }, { laeuft: "Wird gesendet …", ok: "✓ Gesendet", fehler: "✗ Nicht gesendet" });
+    }
+  }
+
+  _aufEingabe(e) {
+    const el = e.target;
+    if (!(el instanceof HTMLElement)) return;
+    if (el.dataset.feld === "suche") { this._suche = el.value; this._anzahl = 80; this._teilNeu("liste", this._anrufListe()); return; }
+    if (el.dataset.feld === "neue-person") { this._neuePerson = el.value; return; }
+    if (el.dataset.notiz !== undefined) { this._notiz[el.dataset.notiz] = el.value; return; }
+    if (el.dataset.aktion === "app-wahl") return; // über click
+    const pfad = el.dataset.e;
+    if (!pfad) return;
+    const typ = el.dataset.typ;
+    if (typ === "bool") { if (e.type !== "change") return; this._setzeEnt(pfad, !!el.checked); this._geaendertZeigen(); return; }
+    let wert = el.value;
+    if (typ === "zahl") wert = wert === "" ? "" : Number(wert);
+    if (typ === "liste") wert = String(wert).split(",").map((x) => x.trim()).filter(Boolean);
+    this._setzeEnt(pfad, wert);
+    if (e.type === "change") this._geaendertZeigen();
+    else this._setzen(this.shadowRoot.getElementById("tabs"), "tabs", this._tabsHtml());
+  }
+
+  // ------------------------------------------------------------ Aussehen
+
+  _css() {
+    const dunkel = this._dunkel;
+    return `
+      :host { display: block; --ink: var(--primary-text-color, ${dunkel ? "#efefef" : "#191919"}); --ink2: var(--secondary-text-color, ${dunkel ? "#9c9c9c" : "#666666"});
+        --rand: ${dunkel ? "rgba(255,255,255,.12)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); --wash: ${dunkel ? "rgba(255,255,255,.05)" : "rgba(11,11,11,.03)"};
+        --rot: ${dunkel ? "#eb6263" : "#c62828"}; --orange: ${dunkel ? "#f2a66f" : "#b35400"}; --gruen: ${dunkel ? "#53c556" : "#1b7f1f"}; --blau: ${dunkel ? "#6ea8ff" : "#1a5fc8"}; --grau: var(--ink2); }
+      ha-card { padding: 12px 16px 10px; color: var(--ink); max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
+      .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+      .kopf-links { min-width: 0; }
+      .titel { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 8px; } .titel ha-icon { color: var(--akzent); }
+      .unter { color: var(--ink2); font-size: 12px; margin: 2px 0 4px; } .unter b { color: var(--ink); }
+      .rot { color: var(--rot); } .gruen { color: var(--gruen); } .orange { color: var(--orange); } .akzent { color: var(--akzent); }
+      .knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+      .knopf { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--akzent); background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 18px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; text-decoration: none; }
+      .knopf.flach { background: transparent; color: var(--akzent); border-color: var(--rand); }
+      .knopf.klein { font-size: 12px; padding: 4px 10px; } .knopf ha-icon { --mdc-icon-size: 18px; } .knopf.klein ha-icon { --mdc-icon-size: 16px; }
+      .knopf[disabled] { opacity: .45; cursor: default; }
+      .knopf.rot-voll { background: var(--rot); border-color: var(--rot); color: #fff; }
+      .link { border: 0; background: none; color: var(--akzent); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
+      a { color: var(--akzent); text-decoration: none; }
+      .klingelt { display: flex; align-items: center; gap: 8px; border-radius: 10px; padding: 7px 12px; margin: 6px 0; font-size: 14px; background: color-mix(in srgb, var(--gruen) 14%, transparent); }
+      .klingelt ha-icon { color: var(--gruen); }
+      .punkt { width: 10px; height: 10px; border-radius: 50%; background: var(--gruen); flex: none; animation: fb-puls 1.2s ease-in-out infinite; }
+      @keyframes fb-puls { 50% { opacity: .3; } }
+      @media (prefers-reduced-motion: reduce) { .punkt { animation: none; } }
+      .tabs { display: flex; gap: 4px; overflow-x: auto; padding: 2px 0 8px; border-bottom: 1px solid var(--rand); scrollbar-width: thin; }
+      .tab { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--ink2); padding: 6px 10px; border-radius: 16px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 13px; }
+      .tab.an { background: color-mix(in srgb, var(--akzent) 14%, transparent); color: var(--akzent); font-weight: 600; } .tab ha-icon { --mdc-icon-size: 18px; }
+      .zahl { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; } .zahl.warn { background: var(--rot); }
+      .inhalt { padding-top: 6px; }
+      h4 { font-size: 13px; margin: 16px 0 6px; display: flex; align-items: center; gap: 5px; } h4 ha-icon { --mdc-icon-size: 16px; color: var(--ink2); } h4 small { font-weight: 400; color: var(--ink2); }
+      .leer { padding: 24px 8px; text-align: center; color: var(--ink2); } .leer ha-icon { --mdc-icon-size: 36px; } .leer.klein { padding: 14px; font-size: 13px; } .leer.klein ha-icon { --mdc-icon-size: 26px; }
+      small, .klein:not(.knopf):not(.pchip) { font-size: 12px; color: var(--ink2); } .klein.orange:not(.knopf), small.orange { color: var(--orange); } .klein.rot:not(.knopf) { color: var(--rot); }
+      .stand { font-size: 11px; color: var(--ink2); margin: 4px 0 2px; }
+      .hinweis { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--ink2); background: var(--wash); border-radius: 8px; padding: 6px 10px; margin: 6px 0; } .hinweis ha-icon { --mdc-icon-size: 16px; flex: none; }
+      .hinweis-box { display: flex; gap: 10px; border: 1px solid var(--rand); border-left: 4px solid var(--ink2); border-radius: 10px; padding: 8px 10px; margin: 8px 0; font-size: 13px; }
+      .hinweis-box > ha-icon { flex: none; --mdc-icon-size: 22px; color: var(--ink2); }
+      .hinweis-box.fehler { border-left-color: var(--rot); } .hinweis-box.fehler > ha-icon { color: var(--rot); }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+      .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 1px 8px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; vertical-align: 1px; } .chip ha-icon { --mdc-icon-size: 13px; }
+      .chip.gut { color: var(--gruen); border-color: color-mix(in srgb, var(--gruen) 50%, transparent); } .chip.warnung { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); }
+      .chip.person { color: var(--ink); background: var(--wash); }
+      .status { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 1px 8px 1px 5px; border: 1px solid var(--rand); white-space: nowrap; } .status ha-icon { --mdc-icon-size: 13px; }
+      .status.gut { color: var(--gruen); } .status.warnung { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 50%, transparent); } .status.fehler { color: var(--rot); border-color: var(--rot); } .status.info { color: var(--akzent); }
+      .pchips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+      .pchip { border: 1px solid var(--rand); background: transparent; color: var(--ink); border-radius: 16px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+      .pchip.klein { padding: 2px 10px; } .pchip.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, transparent); font-weight: 600; }
+      .suchzeile { display: flex; align-items: center; gap: 6px; border: 1px solid var(--rand); border-radius: 20px; padding: 2px 10px; margin: 4px 0 8px; }
+      .suchzeile ha-icon { --mdc-icon-size: 18px; color: var(--ink2); } .suchzeile input { border: 0; flex: 1; background: transparent; padding: 7px 2px; outline: none; color: var(--ink); font: inherit; font-size: 13px; min-width: 0; }
+      .auswahl, .feld { border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; padding: 5px 8px; min-width: 0; }
+      .auswahl option { color: #000; } .feld.zahl { text-align: right; } .feld.zeit { width: 92px; } .feld.breit { flex: 1; min-width: 180px; } .feld.name { font-weight: 600; width: 160px; }
+      .schalter { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0; cursor: pointer; } .schalter input[type="checkbox"] { flex: none; }
+      .liste { display: flex; flex-direction: column; gap: 8px; }
+      .rr { border: 1px solid var(--rand); border-left: 4px solid var(--grau); border-radius: 12px; padding: 8px 10px; background: var(--wash); }
+      .rr.f-rot { border-left-color: var(--rot); } .rr.f-orange { border-left-color: var(--orange); } .rr.f-gruen { border-left-color: var(--gruen); } .rr.f-blau { border-left-color: var(--blau); }
+      .rr.erledigt { background: transparent; opacity: .85; } .rr.erledigt .rr-kopf { align-items: center; }
+      .rr-kopf { display: flex; gap: 10px; align-items: flex-start; } .rr-text { flex: 1; min-width: 0; }
+      .rr-icon { --mdc-icon-size: 26px; flex: none; margin-top: 2px; } .rr.f-rot .rr-icon { color: var(--rot); } .rr.f-orange .rr-icon { color: var(--orange); } .rr.f-grau .rr-icon { color: var(--ink2); } .rr.f-gruen .rr-icon { color: var(--gruen); }
+      .rr-wer { font-size: 15px; } .nummer { color: var(--ink2); font-size: 13px; font-variant-numeric: tabular-nums; }
+      .rr-unter { font-size: 12.5px; color: var(--ink2); margin-top: 1px; }
+      .rr-fuer { font-size: 12.5px; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+      .stand-zeilen { display: flex; flex-direction: column; gap: 2px; margin-top: 5px; font-size: 12px; color: var(--ink2); } .stand-zeilen ha-icon { --mdc-icon-size: 14px; vertical-align: -2px; margin-right: 3px; }
+      .notiz { font-size: 12.5px; margin-top: 4px; } .notiz ha-icon { --mdc-icon-size: 14px; vertical-align: -2px; margin-right: 3px; color: var(--ink2); }
+      .mehr { border-top: 1px dashed var(--rand); margin-top: 6px; padding-top: 6px; }
+      .mehr-zeile { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 5px 0; } .mehr-titel { font-size: 12px; color: var(--ink2); min-width: 120px; }
+      .mehr-zeile .feld { flex: 1; min-width: 160px; }
+      .frage { border: 1px solid var(--rot); border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 13px; }
+      .tag-kopf { font-size: 12px; font-weight: 600; color: var(--ink2); margin: 12px 0 4px; text-transform: none; }
+      .anrufe { display: flex; flex-direction: column; }
+      .anruf { border-bottom: 1px solid var(--rand); } .anruf.auf { background: var(--wash); border-radius: 10px; }
+      .anruf-zeile { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; padding: 7px 4px; cursor: pointer; }
+      .a-icon { --mdc-icon-size: 20px; flex: none; } .anruf.f-rot .a-icon { color: var(--rot); } .anruf.f-orange .a-icon { color: var(--orange); } .anruf.f-gruen .a-icon { color: var(--gruen); } .anruf.f-blau .a-icon { color: var(--blau); } .anruf.f-grau .a-icon { color: var(--ink2); }
+      .a-text { flex: 1; min-width: 0; display: flex; flex-direction: column; } .a-wer { font-size: 14px; } .a-unter, .a-fuer { font-size: 12px; color: var(--ink2); }
+      .a-zeit { font-size: 12px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .anruf .mehr { padding: 4px 8px 8px 34px; border-top: 0; margin-top: 0; }
+      .person-karte { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 8px 0; } .person-karte.aus { opacity: .6; }
+      .pk-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .pk-kopf > ha-icon { --mdc-icon-size: 26px; color: var(--akzent); }
+      .pk-kopf .knopf { margin-left: auto; }
+      .pk-zeile { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 6px 0; font-size: 13px; }
+      .pk-titel { display: inline-flex; align-items: center; gap: 4px; min-width: 150px; font-size: 12px; color: var(--ink2); } .pk-titel ha-icon { --mdc-icon-size: 16px; }
+      .wahl { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--rand); border-radius: 14px; padding: 2px 10px 2px 6px; font-size: 12px; cursor: pointer; }
+      .wahl.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 10%, transparent); }
+      .pk-neu { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+      .raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 14px; }
+      .formular { display: flex; flex-direction: column; gap: 6px; font-size: 13px; } .formular > label:not(.schalter) { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .speicherleiste { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; position: sticky; bottom: 0; background: var(--card-background-color, var(--ha-card-background, #fff)); padding: 10px 0; margin-top: 10px; border-top: 1px solid var(--rand); z-index: 2; }
+      .speicherleiste.geaendert { border-top-color: var(--orange); }
+      .tabelle-rahmen { overflow-x: auto; margin: 4px 0 8px; }
+      table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+      table.tbl th { text-align: left; font-size: 11px; color: var(--ink2); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--rand); white-space: nowrap; }
+      table.tbl td { padding: 5px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; } table.tbl td.zuord { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+      ha-icon.mini { --mdc-icon-size: 14px; vertical-align: -2px; color: var(--ink2); }
+      details.abschnitt { margin: 12px 0 4px; } details.abschnitt > summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; list-style: none; padding: 4px 0; } details.abschnitt > summary::-webkit-details-marker { display: none; }
+      details.abschnitt > summary ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
+      details.erkl { margin: 14px 0 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
+      details.erkl + details.erkl { margin-top: 4px; }
+      details.erkl summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); list-style: none; } details.erkl summary::-webkit-details-marker { display: none; }
+      details.erkl summary ha-icon { --mdc-icon-size: 16px; } details.erkl[open] summary { color: var(--ink); }
+      .erkl-text { font-size: 12.5px; line-height: 1.5; color: var(--ink); } .erkl-text p { margin: 6px 0; } .erkl-text ul, .erkl-text ol { padding-left: 18px; margin: 6px 0; }
+      code { font-size: 11.5px; background: var(--wash); border-radius: 4px; padding: 0 4px; }
+      @media (max-width: 520px) { .pk-titel { min-width: 100%; } .mehr-titel { min-width: 100%; } .feld.name { width: 120px; } .anruf .mehr { padding-left: 8px; } }
+    `;
+  }
+}
+
+if (!customElements.get("pebs-fritzbox-karte")) {
+  customElements.define("pebs-fritzbox-karte", PebsFritzKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-fritzbox-karte", name: "peBs FRITZ!Box-Infos", description: "Rückrufe nach verpassten Anrufen mit Meldung an die passende Person, Anrufliste der FRITZ!Box und Einstellungen", preview: false });
+  console.info(`%c peBs FRITZ!Box-Infos ${VERSION} `, "background:#d5001c;color:#fff;border-radius:3px");
+}

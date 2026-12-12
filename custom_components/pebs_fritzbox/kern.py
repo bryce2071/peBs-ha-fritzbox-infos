@@ -1,0 +1,918 @@
+"""Kern: Anrufliste der FRITZ!Box abrufen, Rückrufe führen, die passende Person benachrichtigen (App, WhatsApp,
+E-Mail), Knöpfe der App-Meldung, Dienste, peBs Assistent und die Ansicht für Karte, Sensoren und To-do-Liste."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from datetime import datetime, timedelta
+import logging
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util, slugify
+
+from . import logik, melden
+from .const import (
+    ABFRAGE_MIT_MONITOR,
+    AKTION_PRAEFIX,
+    ANRUFLISTE_ANZAHL,
+    ANRUFLISTE_TAGE_START,
+    ASSISTENT_DOMAIN,
+    DIENST_AKTUALISIEREN,
+    DIENST_ASSISTENT_ENTSCHEIDEN,
+    DIENST_ASSISTENT_OFFEN,
+    DIENST_DATEN,
+    DIENST_EINSTELLUNGEN,
+    DIENST_REGEL,
+    DIENST_RUECKRUF,
+    DIENST_TEST,
+    DIENST_WAEHLEN,
+    EREIGNIS_ANRUF,
+    EREIGNIS_APP,
+    EREIGNIS_KLINGELT,
+    FEHLER_ABSTAND,
+    FRITZ_DOMAIN,
+    IMAP_DOMAIN,
+    MONITOR_NEUVERSUCH,
+    NACH_AUFLEGEN_S,
+    NAME,
+    SIGNAL_NEU,
+    SPAETER_STUNDEN,
+    SPEICHER_SCHLUESSEL,
+    SPEICHER_VERSION,
+    STAMMDATEN_ABSTAND,
+    TAKT,
+    VERSION,
+)
+from .fritz import Anrufmonitor, FritzFehler, FritzZugang
+
+_LOGGER = logging.getLogger(__name__)
+MELDEN_HOECHSTENS_STUNDEN = 12  # ältere Anrufe (z. B. nach einer langen Pause) still übernehmen
+ANSICHT_ANRUFE_TAGE = 14
+
+
+def _leer() -> dict[str, Any]:
+    return {
+        "version": None,
+        "einstellungen": copy.deepcopy(logik.STANDARD),
+        "anrufe": [],
+        "verarbeitet": [],
+        "rueckrufe": [],
+        "regeln": [],
+        "verlauf": {},
+        "telefonbuecher": [],
+        "tb_index": {},
+        "eigene_nummern": [],
+        "geraete": [],
+        "basis": False,
+        "fritz_auto": "",
+        "protokoll": [],
+        "letzter_abruf": None,
+    }
+
+
+class FritzKern:
+    def __init__(self, hass: HomeAssistant, entry: Any) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
+        self.daten: dict[str, Any] = _leer()
+        self.ansicht: dict[str, Any] = {}
+        self.zugang: FritzZugang | None = None
+        self.eintrag_titel = ""
+        self.monitor: Anrufmonitor | None = None
+        self.monitor_stand: dict[str, Any] = {"verbunden": False, "fehler": "", "seit": None}
+        self.status: dict[str, Any] = {"fritz": {}, "telefonbuch": {}, "nummern": {}, "modell": "", "firmware": ""}
+        self.klingelt: dict[str, Any] | None = None
+        self._klingeln: dict[str, dict[str, Any]] = {}
+        self._sperre = asyncio.Lock()
+        self._naechster_abruf: datetime | None = None
+        self._naechste_stammdaten: datetime | None = None
+        self._abmelden: list[Any] = []
+        self._letzte_ansage: datetime | None = None
+        self._spaeter_abruf: Any = None
+        self._takt_laeuft = False
+
+    # ------------------------------------------------------------ Laden, Start, Stopp
+
+    async def async_laden(self) -> None:
+        gespeichert = await self.store.async_load()
+        if isinstance(gespeichert, dict):
+            leer = _leer()
+            for k, v in gespeichert.items():
+                if isinstance(leer.get(k), dict) and isinstance(v, dict):
+                    leer[k].update(v)
+                else:
+                    leer[k] = v
+            self.daten = leer
+        e = self.daten["einstellungen"]
+        for k, v in logik.STANDARD.items():
+            e.setdefault(k, copy.deepcopy(v))
+        e["melden"] = {**logik.STANDARD["melden"], **(e.get("melden") or {})}
+        self.daten["version"] = VERSION
+        self._ansicht_bauen()
+
+    async def async_start(self) -> None:
+        self._abmelden.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT)))
+        self._abmelden.append(self.hass.bus.async_listen(EREIGNIS_APP, self._app_aktion))
+        self.hass.async_create_task(self._takt())
+
+    async def async_stop(self) -> None:
+        for ab in self._abmelden:
+            ab()
+        self._abmelden = []
+        if self._spaeter_abruf:
+            self._spaeter_abruf()
+            self._spaeter_abruf = None
+        if self.monitor:
+            await self.monitor.stop()
+            self.monitor = None
+        await self.store.async_save(self.daten)
+
+    def _speichern(self) -> None:
+        self.store.async_delay_save(lambda: self.daten, 5)
+
+    def _fertig(self, speichern: bool = True) -> None:
+        self._ansicht_bauen()
+        if speichern:
+            self._speichern()
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    @property
+    def e(self) -> dict[str, Any]:
+        return self.daten["einstellungen"]
+
+    def _jetzt(self) -> datetime:
+        return dt_util.now()
+
+    # ------------------------------------------------------------ Takt
+
+    async def _takt(self, *_: Any) -> None:
+        if self._takt_laeuft:
+            return
+        self._takt_laeuft = True
+        try:
+            jetzt = self._jetzt()
+            if self._naechster_abruf is None or jetzt >= self._naechster_abruf:
+                await self.abrufen()
+            await self._faellige(self._jetzt())
+        finally:
+            self._takt_laeuft = False
+
+    def _abstand(self) -> int:
+        abfrage = int(self.e.get("abfrage_s") or 60)
+        if self.monitor and self.monitor_stand.get("verbunden"):
+            return max(abfrage, ABFRAGE_MIT_MONITOR)
+        return abfrage
+
+    async def _faellige(self, jetzt: datetime) -> None:
+        async with self._sperre:
+            auftraege = logik.faellig(self.daten, jetzt)
+            if auftraege:
+                await self._ausfuehren(auftraege, jetzt)
+                self._fertig()
+
+    # ------------------------------------------------------------ Zugang zur FRITZ!Box
+
+    def fritz_eintraege(self) -> list[Any]:
+        return [x for x in self.hass.config_entries.async_entries(FRITZ_DOMAIN)
+                if (x.data or {}).get("host") and getattr(x, "disabled_by", None) is None
+                and getattr(x, "source", "") != "ignore"]
+
+    async def _zugang(self) -> FritzZugang | None:
+        eintraege = self.fritz_eintraege()
+        if not eintraege:
+            self._status_fehler("fritz", "Keine Integration „FRITZ!Box Tools“ gefunden – deren Zugang wird mitbenutzt. "
+                                         "Bitte zuerst FRITZ!Box Tools einrichten.")
+            return None
+        wahl = self.e.get("fritz_eintrag") or ""
+        if wahl:
+            liste = [x for x in eintraege if x.entry_id == wahl]
+            if not liste:
+                self._status_fehler("fritz", "Die gewählte FRITZ!Box-Tools-Integration gibt es nicht mehr.")
+                return None
+        else:
+            gemerkt = self.daten.get("fritz_auto") or ""
+            liste = sorted(eintraege, key=lambda x: (x.entry_id != gemerkt,
+                                                     not str(x.data.get("host") or "").endswith(".1"),
+                                                     str(x.title or "")))
+        letzter = ""
+        for eintrag in liste:
+            d = eintrag.data
+            werte = (str(d.get("host")), d.get("port"), str(d.get("username") or ""), str(d.get("password") or ""),
+                     bool(d.get("ssl")))
+            if self.zugang and self.zugang.gleich(*werte):
+                return self.zugang
+            z = FritzZugang(*werte)
+            if len(liste) > 1:
+                try:
+                    await self.hass.async_add_executor_job(z.anrufliste, 1)
+                except FritzFehler as err:
+                    letzter = str(err)
+                    continue
+            self.zugang = z
+            self.eintrag_titel = str(eintrag.title or d.get("host"))
+            self.daten["fritz_auto"] = eintrag.entry_id
+            self._monitor_pruefen()
+            return z
+        self._status_fehler("fritz", letzter or "Keine FRITZ!Box mit Anrufliste gefunden.")
+        return None
+
+    def _status_fehler(self, teil: str, text: str) -> None:
+        s = self.status.setdefault(teil, {})
+        s["fehler"] = text[:300]
+        s["fehler_zeit"] = logik.iso(self._jetzt())
+
+    def _status_ok(self, teil: str) -> None:
+        s = self.status.setdefault(teil, {})
+        s["fehler"] = ""
+        s["ok"] = logik.iso(self._jetzt())
+
+    # ------------------------------------------------------------ Anrufmonitor
+
+    def _monitor_pruefen(self) -> None:
+        soll = bool(self.e.get("monitor")) and self.zugang is not None
+        if self.monitor and (not soll or self.monitor.host != self.zugang.host):
+            alt = self.monitor
+            self.monitor = None
+            self.monitor_stand = {"verbunden": False, "fehler": "", "seit": None}
+            self.hass.async_create_task(alt.stop())
+        if soll and self.monitor is None:
+            self.monitor = Anrufmonitor(self.zugang.host, self._monitor_ereignis, self._monitor_zustand,
+                                        neuversuch_s=MONITOR_NEUVERSUCH)
+            self.monitor.start(lambda koroutine: self.entry.async_create_background_task(
+                self.hass, koroutine, f"{NAME} Anrufmonitor"))
+
+    @callback
+    def _monitor_zustand(self, verbunden: bool, fehler: str) -> None:
+        war = self.monitor_stand.get("verbunden")
+        self.monitor_stand = {"verbunden": verbunden, "fehler": fehler,
+                              "seit": logik.iso(self._jetzt()) if verbunden != war or not self.monitor_stand.get("seit")
+                              else self.monitor_stand.get("seit")}
+        if verbunden != war:
+            self._fertig(speichern=False)
+
+    async def _monitor_ereignis(self, ev: dict[str, Any]) -> None:
+        art = ev.get("art")
+        if art == "RING":
+            norm = logik.nummer_norm(ev.get("gegen"))
+            tb = logik.im_telefonbuch(self.daten.get("tb_index") or {}, norm)
+            name = (tb[0][1] if tb else "") or ""
+            info = {"nummer": logik.nummer_anzeige(norm), "name": name, "eigene": logik.nummer_anzeige(ev.get("eigene")),
+                    "art": logik.NUMMER_ARTEN.get(logik.nummer_art(norm), ""), "zeit": logik.iso(self._jetzt())}
+            self._klingeln[str(ev.get("verbindung"))] = info
+            self.klingelt = info
+            self.hass.bus.async_fire(EREIGNIS_KLINGELT, info)
+            self._fertig(speichern=False)
+        elif art == "CONNECT":
+            if self._klingeln.pop(str(ev.get("verbindung")), None) is not None:
+                self.klingelt = next(iter(self._klingeln.values()), None)
+                self._fertig(speichern=False)
+        elif art == "DISCONNECT":
+            if self._klingeln.pop(str(ev.get("verbindung")), None) is not None:
+                self.klingelt = next(iter(self._klingeln.values()), None)
+                self._fertig(speichern=False)
+            if self._spaeter_abruf:
+                self._spaeter_abruf()
+            self._spaeter_abruf = async_call_later(self.hass, NACH_AUFLEGEN_S, self._nach_auflegen)
+
+    async def _nach_auflegen(self, *_: Any) -> None:
+        self._spaeter_abruf = None
+        await self.abrufen()
+
+    # ------------------------------------------------------------ Abruf
+
+    def _zone(self) -> Any:
+        return self._jetzt().tzinfo
+
+    async def abrufen(self, stammdaten: bool = False) -> None:
+        async with self._sperre:
+            await self._abrufen(stammdaten)
+
+    async def _abrufen(self, stammdaten: bool) -> None:
+        jetzt = self._jetzt()
+        zugang = await self._zugang()
+        if zugang is None:
+            self._naechster_abruf = jetzt + timedelta(seconds=FEHLER_ABSTAND)
+            self._fertig(speichern=False)
+            return
+        if stammdaten or self._naechste_stammdaten is None or jetzt >= self._naechste_stammdaten:
+            await self._stammdaten(zugang, jetzt)
+        letzter = logik.zeit(self.daten.get("letzter_abruf"))
+        tage = ANRUFLISTE_TAGE_START if (not self.daten["basis"] or letzter is None
+                                         or jetzt - letzter > timedelta(hours=2)) else None
+        try:
+            xml = await self.hass.async_add_executor_job(zugang.anrufliste, ANRUFLISTE_ANZAHL, tage)
+            anrufe = logik.anrufliste_lesen(xml, self._zone())
+        except (FritzFehler, ValueError) as err:
+            self._status_fehler("fritz", str(err))
+            self._naechster_abruf = jetzt + timedelta(seconds=FEHLER_ABSTAND)
+            self._fertig(speichern=False)
+            return
+        self._status_ok("fritz")
+        self.daten["letzter_abruf"] = logik.iso(jetzt)
+        bekannt = set(self.daten["verarbeitet"])
+        neue = [a for a in anrufe if a["schluessel"] not in bekannt]
+        geaendert = bool(neue)
+        if neue:
+            vorhanden = {a["schluessel"] for a in self.daten["anrufe"]}
+            self.daten["anrufe"] = sorted([*self.daten["anrufe"], *[a for a in neue if a["schluessel"] not in vorhanden]],
+                                          key=lambda a: (a.get("zeit") or "", a.get("id") or 0), reverse=True)
+            geraete = set(self.daten["geraete"])
+            geraete |= {a["geraet"] for a in neue if a.get("geraet") and a.get("art") != "ab"}  # ohne Anrufbeantworter
+            self.daten["geraete"] = sorted(geraete)[:40]
+        idx = self.daten.get("tb_index") or {}
+        tb_namen = {str(b["id"]): b["name"] for b in self.daten.get("telefonbuecher") or []}
+        if not self.daten["basis"]:
+            anzahl = logik.erster_import(self.daten, anrufe, jetzt, idx, tb_namen)
+            self.daten["basis"] = True
+            self._protokoll(jetzt, "", "start", True, f"Erster Abruf: {len(anrufe)} Anrufe gelesen, "
+                                                      f"{anzahl} offene Rückrufe still übernommen")
+            auftraege: list[dict[str, Any]] = []
+            geaendert = True
+        else:
+            auftraege = logik.verarbeiten(self.daten, neue, jetzt, idx, tb_namen)
+            for a in neue:
+                self.hass.bus.async_fire(EREIGNIS_ANRUF, self._ereignis_daten(a, idx, tb_namen))
+        self.daten["verarbeitet"] = (self.daten["verarbeitet"] + [a["schluessel"] for a in neue])[-2000:]
+        if auftraege:
+            await self._ausfuehren(auftraege, jetzt)
+        for rid in logik.aufraeumen(self.daten, jetzt):
+            r = self._rueckruf(rid)
+            if r:
+                await self._entfernen(r)
+            geaendert = True
+        self._naechster_abruf = jetzt + timedelta(seconds=self._abstand())
+        ansage = self._letzte_ansage is None or jetzt - self._letzte_ansage > timedelta(minutes=10)
+        if geaendert or ansage:
+            self._letzte_ansage = jetzt
+            self._fertig(speichern=geaendert)
+
+    async def _stammdaten(self, zugang: FritzZugang, jetzt: datetime) -> None:
+        self._naechste_stammdaten = jetzt + timedelta(seconds=STAMMDATEN_ABSTAND)
+        try:
+            buecher = await self.hass.async_add_executor_job(zugang.telefonbuecher)
+            self.daten["telefonbuecher"] = [{"id": str(b["id"]), "name": b["name"], "anzahl": len(b["kontakte"])}
+                                            for b in buecher]
+            self.daten["tb_index"] = logik.telefonbuch_index(buecher)
+            self._status_ok("telefonbuch")
+        except FritzFehler as err:
+            self._status_fehler("telefonbuch", str(err))
+        try:
+            xml = await self.hass.async_add_executor_job(zugang.eigene_nummern)
+            nummern = logik.eigene_nummern_lesen(xml)
+            if nummern:
+                self.daten["eigene_nummern"] = nummern
+            self._status_ok("nummern")
+        except FritzFehler as err:
+            self._status_fehler("nummern", str(err))
+        try:
+            info = await self.hass.async_add_executor_job(zugang.info)
+            self.status["modell"] = info.get("modell") or ""
+            self.status["firmware"] = info.get("firmware") or ""
+        except FritzFehler:
+            pass
+
+    def _ereignis_daten(self, a: dict[str, Any], idx: dict[str, Any], tb_namen: dict[str, str]) -> dict[str, Any]:
+        zu = logik.zuordnen(a, self.e, self.daten["regeln"], idx, tb_namen, self.daten["verlauf"]) if a.get(
+            "art") != "ausgehend" else {"fuer": [], "quelle": "", "grund": ""}
+        r = next((x for x in self.daten["rueckrufe"] if a["schluessel"] in (x.get("anrufe") or [])), None)
+        return {"art": a.get("art"), "nummer": logik.nummer_anzeige(a.get("norm")), "name": a.get("name"),
+                "zeit": a.get("zeit"), "eigene": logik.nummer_anzeige(a.get("eigene")), "geraet": a.get("geraet"),
+                "dauer_min": a.get("dauer_min"), "fuer": zu.get("fuer") or [],
+                "fuer_namen": logik.person_namen(self.e, zu.get("fuer") or []), "rueckruf": r["id"] if r else None}
+
+    # ------------------------------------------------------------ Meldungen
+
+    def _rueckruf(self, rid: str) -> dict[str, Any] | None:
+        return next((r for r in self.daten["rueckrufe"] if r.get("id") == rid), None)
+
+    def _person(self, pid: str) -> dict[str, Any] | None:
+        return next((p for p in self.e.get("personen") or [] if p.get("id") == pid), None)
+
+    def _protokoll(self, jetzt: datetime, person: str, kanal: str, ok: bool, text: str, rid: str = "") -> None:
+        self.daten["protokoll"].insert(0, {"zeit": logik.iso(jetzt), "person": person, "kanal": kanal, "ok": ok,
+                                           "text": text[:200], "rid": rid})
+        del self.daten["protokoll"][60:]
+
+    async def _ausfuehren(self, auftraege: list[dict[str, Any]], jetzt: datetime) -> None:
+        for a in auftraege:
+            tun = a.get("tun")
+            if tun == "info":
+                await self._info(a["anruf"], a.get("fuer") or [], a.get("anlass") or "", jetzt)
+                continue
+            r = self._rueckruf(a.get("rid") or "")
+            if r is None:
+                continue
+            if tun == "weg":
+                await self._entfernen(r)
+            elif tun == "melden":
+                letzte = logik.zeit(r.get("letzte")) or jetzt
+                if a.get("anlass") != "nachgeholt" and jetzt - letzte > timedelta(hours=MELDEN_HOECHSTENS_STUNDEN):
+                    r["gemeldet"] = logik.iso(jetzt)  # zu alt (z. B. nach langer Pause): nur in der Liste
+                    r["still_uebernommen"] = True
+                    continue
+                await self._melden(r, a.get("anlass") or "neu", jetzt, voll=True)
+            elif tun == "still":
+                await self._melden(r, "wieder", jetzt, voll=False)
+            elif tun == "erinnern":
+                await self._melden(r, a.get("anlass") or "erinnerung", jetzt, voll=False, erinnerung=True)
+
+    def _plattform(self, dienst: str) -> str:
+        kurz = dienst.removeprefix("mobile_app_")
+        for x in self.hass.config_entries.async_entries("mobile_app"):
+            if slugify(str((x.data or {}).get("device_name") or "")) == kurz:
+                return str((x.data or {}).get("os_name") or "")
+        return ""
+
+    def _app_daten(self, r: dict[str, Any], pid: str, dienst: str, still: bool) -> dict[str, Any]:
+        tag = f"pebs_fritzbox_{r['id']}"
+        icon = "mdi:voicemail" if r.get("art") == "ab" else "mdi:phone-missed"
+        daten: dict[str, Any] = {"tag": tag, "group": "pebs_fritzbox", "channel": "Anrufe", "importance": "high",
+                                 "priority": "high", "ttl": 0, "notification_icon": icon, "color": "#d32f2f"}
+        if still:
+            daten["alert_once"] = True
+        if self.e.get("link"):
+            daten["clickAction"] = self.e["link"]
+            daten["url"] = self.e["link"]
+        aktionen = []
+        norm = logik.nummer_norm(r.get("norm"))
+        if norm:
+            ios = self._plattform(dienst).lower() == "ios"
+            uri = f"tel:{norm}" if ios else f"intent:{norm}#Intent;action=android.intent.action.DIAL;scheme=tel;end"
+            aktionen.append({"action": "URI", "title": "Zurückrufen", "uri": uri})
+        aktionen.append({"action": f"{AKTION_PRAEFIX}|erledigt|{r['id']}|{pid}", "title": "Erledigt"})
+        if len(r.get("fuer") or []) > 1:
+            aktionen.append({"action": f"{AKTION_PRAEFIX}|uebernehmen|{r['id']}|{pid}", "title": "Mache ich"})
+        else:
+            aktionen.append({"action": f"{AKTION_PRAEFIX}|spaeter|{r['id']}|{pid}", "title": f"In {SPAETER_STUNDEN} Std."})
+        daten["actions"] = aktionen
+        return daten
+
+    async def _melden(self, r: dict[str, Any], anlass: str, jetzt: datetime, voll: bool,
+                      erinnerung: bool = False, nur: list[str] | None = None) -> None:
+        e = self.e
+        still = not voll and not erinnerung
+        if still:
+            if r.get("melden_ab"):
+                return  # wartet auf das Ende der Ruhezeit – dann kommt eine Meldung mit allen Anrufen
+        else:
+            ende = logik.ruhe_ende(jetzt, e)
+            if ende:
+                r["melden_ab"] = logik.iso(ende)
+                return
+            r["melden_ab"] = None
+        t = logik.meldung(r, e, anlass, jetzt)
+        personen = [p for p in e.get("personen") or [] if p.get("aktiv", True) and p.get("id") in (r.get("fuer") or [])
+                    and (nur is None or p["id"] in nur)]
+        aufgaben: list[tuple[dict[str, Any], str, Any]] = []
+        for p in personen:
+            for dienst in p.get("app") or []:
+                aufgaben.append((p, "app", melden.app(self.hass, dienst, t["titel"], t["app"],
+                                                      self._app_daten(r, p["id"], dienst, still=still))))
+            if voll and p.get("whatsapp_an") and p.get("whatsapp"):
+                aufgaben.append((p, "whatsapp", melden.whatsapp(self.hass, p["whatsapp"], t["kurz"])))
+            if voll and p.get("mail_an") and p.get("mail"):
+                aufgaben.append((p, "mail", self._mail(p["mail"], t["betreff"], t["mail"])))
+        if aufgaben:
+            ergebnisse = await asyncio.gather(*(x[2] for x in aufgaben), return_exceptions=True)
+            for (p, kanal, _), erg in zip(aufgaben, ergebnisse, strict=True):
+                fehler = erg if isinstance(erg, str) else (f"{type(erg).__name__}: {erg}" if erg else "")
+                k = r.setdefault("kanaele", {}).setdefault(p["id"], {})
+                k[kanal] = fehler or "ok"
+                if voll or erinnerung or fehler:
+                    self._protokoll(jetzt, p.get("name") or p["id"], kanal, not fehler,
+                                    fehler or t["titel"].split(" ", 1)[-1] + f": {logik.wer_text(r)}", r["id"])
+        if voll or erinnerung:
+            r["gemeldet"] = logik.iso(jetzt)
+        if erinnerung:
+            r["spaeter_bis"] = None
+            if anlass == "erinnerung":
+                r["erinnert"] = int(r.get("erinnert") or 0) + 1
+
+    async def _mail(self, an: str, betreff: str, text: str) -> str:
+        zugang = self._mail_zugang()
+        if zugang is None:
+            return "Kein E-Mail-Konto gewählt (Einstellungen → E-Mail)."
+        return await self.hass.async_add_executor_job(melden.mail_senden, zugang, an, betreff, text, NAME)
+
+    def _mail_zugang(self) -> dict[str, Any] | None:
+        wert = self.e.get("mail_konto") or ""
+        if not wert.startswith("imap:"):
+            return None
+        eintrag = self.hass.config_entries.async_get_entry(wert[5:])
+        return melden.smtp_zugang(dict(eintrag.data or {})) if eintrag else None
+
+    async def _info(self, a: dict[str, Any], fuer: list[str], anlass: str, jetzt: datetime) -> None:
+        if logik.ruhe_ende(jetzt, self.e):
+            return  # einmalige Infos nicht nachts – sie stehen in der Anrufliste
+        t = logik.info_meldung(a, anlass, jetzt)
+        for p in self.e.get("personen") or []:
+            if not p.get("aktiv", True) or p.get("id") not in fuer:
+                continue
+            for dienst in p.get("app") or []:
+                daten = {"tag": f"pebs_fritzbox_info_{a.get('schluessel')}", "group": "pebs_fritzbox",
+                         "channel": "Anrufe", "notification_icon": "mdi:phone-incoming"}
+                if self.e.get("link"):
+                    daten["clickAction"] = self.e["link"]
+                fehler = await melden.app(self.hass, dienst, t["titel"], t["app"], daten)
+                if fehler:
+                    self._protokoll(jetzt, p.get("name") or p["id"], "app", False, fehler)
+
+    async def _entfernen(self, r: dict[str, Any], ausser: str = "") -> None:
+        tag = f"pebs_fritzbox_{r['id']}"
+        pids = set(r.get("fuer") or []) | set((r.get("kanaele") or {}).keys())
+        for p in self.e.get("personen") or []:
+            if p.get("id") in pids and p["id"] != ausser:
+                for dienst in p.get("app") or []:
+                    await melden.app_entfernen(self.hass, dienst, tag)
+
+    # ------------------------------------------------------------ Knöpfe der App-Meldung
+
+    @callback
+    def _app_aktion(self, ereignis: Any) -> None:
+        aktion = str((ereignis.data or {}).get("action") or "")
+        if not aktion.startswith(AKTION_PRAEFIX + "|"):
+            return
+        teile = (aktion.split("|") + ["", "", "", ""])[:4]
+        _, was, rid, pid = teile
+        aktionen = {"erledigt": "erledigt", "uebernehmen": "uebernehmen", "spaeter": "spaeter", "immer": "immer"}
+        if was not in aktionen:
+            return
+        self.hass.async_create_task(self._app_aktion_tun(aktionen[was], rid, pid))
+
+    async def _app_aktion_tun(self, aktion: str, rid: str, pid: str) -> None:
+        try:
+            await self.rueckruf_aktion(rid, aktion, person=pid, quelle="app")
+        except ServiceValidationError as err:
+            _LOGGER.info("%s: Knopf in der App-Meldung: %s", NAME, err)
+
+    # ------------------------------------------------------------ Rückruf bearbeiten
+
+    async def rueckruf_aktion(self, rid: str, aktion: str, person: str = "", personen: list[str] | None = None,
+                              stunden: float | None = None, notiz: str | None = None, quelle: str = "karte",
+                              durch: str = "") -> dict[str, Any]:
+        async with self._sperre:
+            erg = await self._rueckruf_aktion(rid, aktion, person, personen, stunden, notiz, quelle, durch)
+            self._fertig()
+            return erg
+
+    async def _rueckruf_aktion(self, rid: str, aktion: str, person: str, personen: list[str] | None,
+                               stunden: float | None, notiz: str | None, quelle: str, durch: str) -> dict[str, Any]:
+        jetzt = self._jetzt()
+        r = self._rueckruf(rid)
+        if r is None:
+            raise ServiceValidationError("Diesen Rückruf gibt es nicht mehr.")
+        p = self._person(person) if person else None
+        wer = durch or (p.get("name") if p else "") or {"app": "App", "assistent": "peBs Assistent",
+                                                       "todo": "To-do-Liste"}.get(quelle, "Karte")
+        ids_aktiv = [x["id"] for x in self.e.get("personen") or [] if x.get("aktiv", True)]
+        if aktion == "erledigt":
+            if r.get("status") == "offen":
+                logik.schliessen(r, "erledigt", jetzt, wer)
+                await self._entfernen(r)
+            return {"ok": True, "text": f"Rückruf an {logik.wer_text(r)} erledigt."}
+        if aktion == "ignorieren":
+            if r.get("status") == "offen":
+                logik.schliessen(r, "ignoriert", jetzt, wer, "kein Rückruf nötig")
+                await self._entfernen(r)
+            return {"ok": True, "text": "Kein Rückruf nötig – aus der Liste genommen."}
+        if aktion in ("wieder_oeffnen", "wiederherstellen"):
+            logik.wieder_oeffnen(r)
+            return {"ok": True, "text": f"Rückruf an {logik.wer_text(r)} ist wieder offen."}
+        if aktion in ("uebernehmen", "immer"):
+            if not p:
+                raise ServiceValidationError("Wer übernimmt? (person fehlt)")
+            r["fuer"] = [p["id"]]
+            r["quelle"] = "hand" if aktion == "uebernehmen" else "regel"
+            r["grund"] = f"Übernommen von {p['name']}." if aktion == "uebernehmen" else f"Festgelegt: Anrufe von dieser Nummer bekommt {p['name']}."
+            if aktion == "immer":
+                self.daten["regeln"] = logik.regel_setzen(self.daten["regeln"], r.get("norm"), [p["id"]], False,
+                                                          r.get("name") or "", jetzt)
+            await self._entfernen(r, ausser=p["id"])
+            if quelle != "app" and r.get("status") == "offen" and p["id"] not in (r.get("kanaele") or {}):
+                await self._melden(r, "neu", jetzt, voll=True, nur=[p["id"]])
+            return {"ok": True, "text": f"{p['name']} ruft zurück."}
+        if aktion == "zuordnen":
+            neu = [x for x in (personen or []) if x in ids_aktiv]
+            if not neu:
+                raise ServiceValidationError("Für wen? (personen fehlt)")
+            alt = set(r.get("fuer") or [])
+            r["fuer"] = neu
+            r["quelle"] = "hand"
+            r["grund"] = f"Zugeordnet von {wer}."
+            weg = alt - set(neu)
+            if weg:
+                tag = f"pebs_fritzbox_{r['id']}"
+                for x in self.e.get("personen") or []:
+                    if x.get("id") in weg:
+                        for dienst in x.get("app") or []:
+                            await melden.app_entfernen(self.hass, dienst, tag)
+            dazu = [x for x in neu if x not in alt]
+            if dazu and r.get("status") == "offen":
+                await self._melden(r, "neu", jetzt, voll=True, nur=dazu)
+            return {"ok": True, "text": "Zuordnung geändert."}
+        if aktion == "spaeter":
+            h = float(stunden or SPAETER_STUNDEN)
+            r["spaeter_bis"] = logik.iso(jetzt + timedelta(hours=max(0.25, min(h, 72))))
+            await self._entfernen(r)
+            return {"ok": True, "text": f"Erinnerung in {h:g} Std."}
+        if aktion == "sperren":
+            self.daten["regeln"] = logik.regel_setzen(self.daten["regeln"], r.get("norm"), None, True,
+                                                      r.get("name") or "", jetzt)
+            if r.get("status") == "offen":
+                logik.schliessen(r, "ignoriert", jetzt, wer, "Nummer wird nicht mehr gemeldet")
+                await self._entfernen(r)
+            return {"ok": True, "text": f"{logik.wer_text(r)} wird nicht mehr gemeldet."}
+        if aktion == "notiz":
+            r["notiz"] = logik.text(notiz, 300)
+            return {"ok": True, "text": "Notiz gespeichert."}
+        raise ServiceValidationError(f"Unbekannte Aktion „{aktion}“.")
+
+    # ------------------------------------------------------------ Dienste
+
+    async def async_dienst(self, name: str, d: dict[str, Any]) -> dict[str, Any] | None:
+        if name == DIENST_DATEN:
+            return self.ansicht
+        if name == DIENST_AKTUALISIEREN:
+            await self.abrufen(stammdaten=logik.ja(d.get("stammdaten", True)))
+            return {"status": self.ansicht.get("status")}
+        if name == DIENST_EINSTELLUNGEN:
+            return await self._einstellungen(d)
+        if name == DIENST_RUECKRUF:
+            return await self.rueckruf_aktion(str(d.get("id") or ""), str(d.get("aktion") or ""),
+                                              person=str(d.get("person") or ""), personen=d.get("personen"),
+                                              stunden=d.get("stunden"), notiz=d.get("notiz"),
+                                              quelle=str(d.get("quelle") or "karte"))
+        if name == DIENST_REGEL:
+            return await self._regel(d)
+        if name == DIENST_TEST:
+            return await self._test(d)
+        if name == DIENST_WAEHLEN:
+            return await self._waehlen(d)
+        if name == DIENST_ASSISTENT_OFFEN:
+            return self._assistent_offen(d)
+        if name == DIENST_ASSISTENT_ENTSCHEIDEN:
+            return await self._assistent_entscheiden(d)
+        raise ServiceValidationError(f"Unbekannter Dienst {name}")
+
+    async def _einstellungen(self, d: dict[str, Any]) -> dict[str, Any]:
+        async with self._sperre:
+            neu, fehler = logik.einstellungen_pruefen(d, self.e)
+            if fehler:
+                raise ServiceValidationError(" ".join(fehler))
+            alt = self.e
+            self.daten["einstellungen"] = neu
+            neue_box = neu.get("fritz_eintrag") != alt.get("fritz_eintrag")
+            if neue_box:
+                self.zugang = None
+            if neu.get("monitor") != alt.get("monitor"):
+                self._monitor_pruefen()
+            self._fertig()
+        if neue_box:
+            self.hass.async_create_task(self.abrufen(stammdaten=True))
+        return {"ok": True, "einstellungen": self.e}
+
+    async def _regel(self, d: dict[str, Any]) -> dict[str, Any]:
+        async with self._sperre:
+            jetzt = self._jetzt()
+            nummer = d.get("nummer")
+            if not logik.nummer_norm(nummer):
+                raise ServiceValidationError("Welche Nummer? (nummer fehlt)")
+            ids = {p["id"] for p in self.e.get("personen") or []}
+            personen = [x for x in (d.get("personen") or []) if x in ids]
+            ignorieren = logik.ja(d.get("ignorieren"))
+            self.daten["regeln"] = logik.regel_setzen(self.daten["regeln"], nummer, personen, ignorieren,
+                                                      str(d.get("name") or ""), jetzt)
+            for r in logik.offene(self.daten["rueckrufe"]):
+                if logik.gleiche_nummer(r.get("norm"), nummer):
+                    if ignorieren:
+                        logik.schliessen(r, "ignoriert", jetzt, "Regel", "Nummer wird nicht mehr gemeldet")
+                        await self._entfernen(r)
+                    elif personen and personen != r.get("fuer"):
+                        alt = set(r.get("fuer") or [])
+                        r["fuer"] = personen
+                        r["quelle"] = "regel"
+                        r["grund"] = (f"Festgelegt: Anrufe von dieser Nummer bekommt "
+                                      f"{logik.namen_text(logik.person_namen(self.e, personen))}.")
+                        dazu = [x for x in personen if x not in alt]
+                        if dazu:
+                            await self._melden(r, "neu", jetzt, voll=True, nur=dazu)
+            self._fertig()
+            return {"ok": True, "regeln": len(self.daten["regeln"])}
+
+    async def _test(self, d: dict[str, Any]) -> dict[str, Any]:
+        p = self._person(str(d.get("person") or ""))
+        if p is None:
+            raise ServiceValidationError("Welche Person? (person fehlt oder unbekannt)")
+        kanal = str(d.get("kanal") or "alle")
+        jetzt = self._jetzt()
+        probe = {"id": "test", "norm": "01701234567", "name": "Testanruf", "art": "verpasst", "anzahl": 1,
+                 "letzte": logik.iso(jetzt), "erste": logik.iso(jetzt), "fuer": [p["id"]], "eigene": "",
+                 "grund": "Nur ein Test aus peBs FRITZ!Box-Infos."}
+        t = logik.meldung(probe, self.e, "neu", jetzt)
+        erg: dict[str, str] = {}
+        if kanal in ("app", "alle"):
+            for dienst in p.get("app") or []:
+                daten = {"tag": "pebs_fritzbox_test", "group": "pebs_fritzbox", "channel": "Anrufe",
+                         "notification_icon": "mdi:phone-missed"}
+                erg[f"app:{dienst}"] = await melden.app(self.hass, dienst, t["titel"] + " (Test)", t["app"], daten) or "ok"
+            if not p.get("app"):
+                erg["app"] = "Kein Gerät gewählt."
+        if kanal in ("whatsapp", "alle"):
+            erg["whatsapp"] = (await melden.whatsapp(self.hass, p["whatsapp"], "Test: " + t["kurz"]) or "ok") if p.get(
+                "whatsapp") else "Keine WhatsApp-Nummer eingetragen."
+        if kanal in ("mail", "alle"):
+            erg["mail"] = (await self._mail(p["mail"], t["betreff"] + " (Test)", t["mail"]) or "ok") if p.get(
+                "mail") else "Keine E-Mail-Adresse eingetragen."
+        for k, v in erg.items():
+            self._protokoll(jetzt, p.get("name") or p["id"], k.split(":")[0], v == "ok", "Test" if v == "ok" else v)
+        self._fertig()
+        return {"ok": all(v == "ok" for v in erg.values()), "ergebnisse": erg}
+
+    async def _waehlen(self, d: dict[str, Any]) -> dict[str, Any]:
+        nummer = logik.nummer_norm(d.get("nummer"))
+        if not nummer:
+            raise ServiceValidationError("Welche Nummer? (nummer fehlt)")
+        zugang = self.zugang or await self._zugang()
+        if zugang is None:
+            raise ServiceValidationError("Keine Verbindung zur FRITZ!Box.")
+        try:
+            await self.hass.async_add_executor_job(zugang.waehlen, nummer)
+        except FritzFehler as err:
+            raise ServiceValidationError(f"Wählhilfe: {err} – in der FRITZ!Box unter Telefonie → Anrufe → Wählhilfe "
+                                         f"einschalten und ein Telefon wählen.") from err
+        return {"ok": True, "text": f"Die FRITZ!Box ruft jetzt dein Telefon an und wählt dann {logik.nummer_anzeige(nummer)}."}
+
+    def _assistent_offen(self, d: dict[str, Any]) -> dict[str, Any]:
+        aus: dict[str, Any] = {"ok": True, "name": NAME}
+        if not self.e.get("assistent", True):
+            aus["gruppen"] = []
+            aus["anzahl"] = {"rueckrufe": 0}
+            return aus
+        gruppe = logik.assistent_gruppe(self.daten, self._jetzt(), logik.ja(d.get("mit_verworfen")))
+        aus["anzahl"] = {"rueckrufe": len(gruppe["eintraege"])}
+        if not logik.ja(d.get("nur_anzahl")):
+            aus["gruppen"] = [gruppe]
+        return aus
+
+    async def _assistent_entscheiden(self, d: dict[str, Any]) -> dict[str, Any]:
+        if str(d.get("gruppe") or "rueckrufe") != "rueckrufe":
+            return {"ok": False, "fehler": f"Unbekannte Gruppe „{d.get('gruppe')}“."}
+        aktion = str(d.get("aktion") or "")
+        person = ""
+        if aktion.startswith("person:"):
+            person, aktion = aktion.split(":", 1)[1], "uebernehmen"
+        if aktion not in ("erledigt", "uebernehmen", "spaeter", "ignorieren", "sperren", "wiederherstellen"):
+            return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
+        try:
+            return await self.rueckruf_aktion(str(d.get("id") or ""), aktion, person=person, quelle="assistent")
+        except ServiceValidationError as err:
+            return {"ok": False, "fehler": str(err)}
+
+    # ------------------------------------------------------------ Ansicht für Karte, Sensoren und To-do-Liste
+
+    def _rueckruf_ansicht(self, r: dict[str, Any], idx: dict[str, Any], tb_namen: dict[str, str],
+                          jetzt: datetime) -> dict[str, Any]:
+        norm = r.get("norm") or ""
+        tb = logik.im_telefonbuch(idx, norm)
+        return {
+            **r,
+            "wer": logik.wer_text(r),
+            "anzeige": logik.nummer_anzeige(norm),
+            "nummer_art": logik.NUMMER_ARTEN.get(logik.nummer_art(norm), ""),
+            "tel": logik.tel_link(norm),
+            "fuer_namen": logik.person_namen(self.e, r.get("fuer") or []),
+            "quelle_text": logik.ZUORDNUNG_QUELLEN.get(r.get("quelle") or "", ""),
+            "eigene_anzeige": logik.nummer_anzeige(r.get("eigene")),
+            "telefonbuch": [tb_namen.get(b, f"Telefonbuch {b}") for b, _ in tb],
+            "regel": self._regel_ansicht(logik.regel_finden(self.daten["regeln"], norm)) if norm else None,
+            "status_text": logik.STATUS_TEXT.get(r.get("status") or "", ""),
+        }
+
+    def _regel_ansicht(self, regel: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not regel:
+            return None
+        return {**regel, "anzeige": logik.nummer_anzeige(regel.get("nummer")),
+                "personen_namen": logik.person_namen(self.e, regel.get("personen") or [])}
+
+    def _anruf_ansicht(self, a: dict[str, Any], idx: dict[str, Any], tb_namen: dict[str, str],
+                       rueckrufe: dict[str, str]) -> dict[str, Any]:
+        norm = a.get("norm") or ""
+        zu = None
+        if a.get("art") != "ausgehend":
+            z = logik.zuordnen(a, self.e, self.daten["regeln"], idx, tb_namen, self.daten["verlauf"])
+            zu = {"fuer": z["fuer"], "namen": logik.person_namen(self.e, z["fuer"]), "grund": z["grund"],
+                  "quelle": z["quelle"], "ignorieren": bool(z.get("ignorieren"))}
+        tb = logik.im_telefonbuch(idx, norm)
+        return {**a, "anzeige": logik.nummer_anzeige(norm), "eigene_anzeige": logik.nummer_anzeige(a.get("eigene")),
+                "art_text": logik.ARTEN.get(a.get("art") or "", ""),
+                "nummer_art": logik.NUMMER_ARTEN.get(logik.nummer_art(norm), ""), "tel": logik.tel_link(norm),
+                "zuordnung": zu, "rueckruf": rueckrufe.get(a.get("schluessel") or ""),
+                "telefonbuch": [tb_namen.get(b, f"Telefonbuch {b}") for b, _ in tb]}
+
+    def _app_dienste(self) -> list[dict[str, str]]:
+        namen: dict[str, str] = {}
+        try:
+            geraete = dr.async_get(self.hass)
+            for x in self.hass.config_entries.async_entries("mobile_app"):
+                gname = str((x.data or {}).get("device_name") or "")
+                if not gname:
+                    continue
+                anzeige = gname
+                for g in dr.async_entries_for_config_entry(geraete, x.entry_id):
+                    anzeige = g.name_by_user or g.name or gname
+                    break
+                namen["mobile_app_" + slugify(gname)] = anzeige
+        except Exception:  # noqa: BLE001 – Namen sind nur eine Hilfe
+            pass
+        dienste = sorted(d for d in (self.hass.services.async_services_for_domain("notify") or {})
+                         if d.startswith("mobile_app_"))
+        return [{"dienst": d, "name": namen.get(d) or d.removeprefix("mobile_app_")} for d in dienste]
+
+    def _personen_ha(self) -> list[dict[str, Any]]:
+        aus = []
+        try:
+            register = er.async_get(self.hass)
+        except Exception:  # noqa: BLE001
+            register = None
+        for s in self.hass.states.async_all("person"):
+            vorschlag = []
+            for tracker in s.attributes.get("device_trackers") or []:
+                eintrag = register.async_get(tracker) if register else None
+                if not eintrag or eintrag.platform != "mobile_app" or not eintrag.config_entry_id:
+                    continue
+                ce = self.hass.config_entries.async_get_entry(eintrag.config_entry_id)
+                gname = str(((ce.data if ce else None) or {}).get("device_name") or "")
+                dienst = "mobile_app_" + slugify(gname) if gname else ""
+                if dienst and self.hass.services.has_service("notify", dienst):
+                    vorschlag.append(dienst)
+            aus.append({"entity_id": s.entity_id, "name": s.attributes.get("friendly_name") or s.entity_id,
+                        "app_vorschlag": vorschlag})
+        return aus
+
+    def _whatsapp_ziele(self) -> list[dict[str, str]]:
+        aus = []
+        for x in self.hass.config_entries.async_entries("wa_bridge"):
+            for ziel in (x.options or {}).get("targets") or []:
+                if isinstance(ziel, dict) and ziel.get("number"):
+                    aus.append({"name": str(ziel.get("name") or ""), "nummer": str(ziel["number"])})
+        return aus
+
+    def _ansicht_bauen(self) -> None:
+        jetzt = self._jetzt()
+        d = self.daten
+        e = self.e
+        idx = d.get("tb_index") or {}
+        tb_namen = {str(b["id"]): b["name"] for b in d.get("telefonbuecher") or []}
+        offen = sorted(logik.offene(d["rueckrufe"]), key=lambda r: r.get("letzte") or "", reverse=True)
+        grenze = logik.iso(jetzt - timedelta(days=ANSICHT_ANRUFE_TAGE)) or ""
+        erledigt = sorted([r for r in d["rueckrufe"] if r.get("status") != "offen" and (r.get("erledigt") or "") >= grenze],
+                          key=lambda r: r.get("erledigt") or "", reverse=True)[:60]
+        zu_rueckruf = {k: r["id"] for r in d["rueckrufe"] for k in r.get("anrufe") or []}
+        anrufe = [self._anruf_ansicht(a, idx, tb_namen, zu_rueckruf) for a in d["anrufe"]
+                  if (a.get("zeit") or "") >= grenze][:300]
+        heute = jetzt.date().isoformat()
+        fritz = self.status.get("fritz") or {}
+        self.ansicht = {
+            "version": VERSION,
+            "zeit": logik.iso(jetzt),
+            "status": {
+                "fritz": {**fritz, "eintrag": self.eintrag_titel, "host": self.zugang.host if self.zugang else "",
+                          "modell": self.status.get("modell"), "firmware": self.status.get("firmware")},
+                "telefonbuch": self.status.get("telefonbuch") or {},
+                "nummern": self.status.get("nummern") or {},
+                "monitor": {"an": bool(e.get("monitor")), **self.monitor_stand},
+                "letzter_abruf": d.get("letzter_abruf"),
+                "naechster_abruf": logik.iso(self._naechster_abruf),
+                "basis": d.get("basis"),
+                "ruhe_bis": logik.iso(logik.ruhe_ende(jetzt, e)),
+            },
+            "klingelt": self.klingelt,
+            "offen": [self._rueckruf_ansicht(r, idx, tb_namen, jetzt) for r in offen],
+            "erledigt": [self._rueckruf_ansicht(r, idx, tb_namen, jetzt) for r in erledigt],
+            "anrufe": anrufe,
+            "zaehler": {"offen": len(offen), "heute": sum(1 for a in anrufe if (a.get("zeit") or "")[:10] == heute),
+                        "verpasst_heute": sum(1 for a in anrufe if (a.get("zeit") or "")[:10] == heute
+                                              and a.get("art") in logik.MELDE_ARTEN)},
+            "einstellungen": e,
+            "regeln": [self._regel_ansicht(r) for r in d["regeln"]],
+            "personen_ha": self._personen_ha(),
+            "app_dienste": self._app_dienste(),
+            "whatsapp": {"weg": melden.whatsapp_weg(self.hass), "ziele": self._whatsapp_ziele()},
+            "mail_konten": [{"wert": f"imap:{x.entry_id}", "name": str(x.title or (x.data or {}).get("username") or "")}
+                            for x in self.hass.config_entries.async_entries(IMAP_DOMAIN)],
+            "fritz_eintraege": [{"entry_id": x.entry_id, "titel": str(x.title or ""), "host": str(x.data.get("host"))}
+                                for x in self.fritz_eintraege()],
+            "eigene_nummern": [{**n, "anzeige": logik.nummer_anzeige(n["nummer"])} for n in d.get("eigene_nummern") or []],
+            "telefonbuecher": d.get("telefonbuecher") or [],
+            "geraete": d.get("geraete") or [],
+            "protokoll": d.get("protokoll") or [],
+            "assistent_da": self.hass.services.has_service(ASSISTENT_DOMAIN, "frage"),
+        }

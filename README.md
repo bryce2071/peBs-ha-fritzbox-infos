@@ -1,0 +1,77 @@
+# peBs FRITZ!Box-Infos
+
+Home-Assistant-Integration: holt die **Anrufliste deiner FRITZ!Box** und erinnert **die passende Person** an
+verpasste Anrufe – per **Home-Assistant-App** (mit Knöpfen *Zurückrufen*, *Erledigt*, *Mache ich*), **WhatsApp**,
+**E-Mail** und im **peBs Assistent** unter „Zu entscheiden“. Lässt sich nicht ableiten, für wen der Anruf war, bekommen
+es beide (bzw. alle mit Haken bei „bekommt Unklares“).
+
+## Was sie kann
+
+- **Rückrufe**: Jeder verpasste Anruf (und auf Wunsch jeder beim Anrufbeantworter oder abgewiesene) wird ein offener
+  Rückruf – mit Anzahl der Anrufe, ob jemand auf den AB gesprochen hat, für wen und warum. Ruft dieselbe Nummer
+  innerhalb von 30 Minuten wieder an, wird nur die App-Meldung still ersetzt („2 verpasste Anrufe“).
+- **Zuordnung zur passenden Person** – der Reihe nach, das Erste, das passt, gilt:
+  1. festgelegt für diese Nummer („immer an …“ bzw. „nie melden“),
+  2. die angerufene eigene Rufnummer, wenn sie nur einer Person gehört,
+  3. das Telefonbuch der FRITZ!Box, in dem der Anrufer steht (Telefonbuch → Person),
+  4. frühere Gespräche mit dieser Nummer auf dem Telefon (Mobilteil) einer Person,
+  5. ein Stichwort der Person im Namen des Anrufers (z. B. „Arbeit Anna“),
+  6. sonst an alle mit „bekommt Unklares“.
+- **Meldungen**: App-Meldung mit *Zurückrufen* (öffnet die Telefon-App), *Erledigt* und *Mache ich* (bei „an beide“:
+  wer tippt, übernimmt – beim anderen verschwindet die Meldung) bzw. *In 2 Std.*; WhatsApp über die Integration
+  WhatsApp Bridge; E-Mail mit dem Konto einer IMAP-Integration (z. B. Gmail mit App-Passwort).
+- **Ruhezeit** (Standard 22–7 Uhr): Meldungen kommen danach, mit allen Anrufen der Nacht.
+- **Erinnerung**: ist ein Rückruf nach 3 Stunden (einstellbar) noch offen, kommt eine Erinnerung aufs Handy.
+- **Von selbst erledigt**: Wird über die FRITZ!Box zurückgerufen und jemand geht ran – oder ruft die Nummer wieder an und
+  jemand nimmt ab –, ist der Rückruf erledigt und die Meldungen verschwinden.
+- **Anrufmonitor**: Mit eingeschaltetem Anrufmonitor (an einem Telefon `#96*5*` wählen) kommt die Meldung Sekunden nach
+  dem Auflegen; dazu das Ereignis `pebs_fritzbox_klingelt`, solange es klingelt. Ohne ihn wird die Anrufliste
+  regelmäßig geholt (Standard jede Minute).
+- **Über die FRITZ!Box wählen** (Wählhilfe): die Box klingelt dein Telefon an und wählt nach dem Abnehmen.
+- **peBs Assistent**: offene Rückrufe stehen dort unter „Zu entscheiden“ (Erledigt, Übernimmt …, Später, kein Rückruf
+  nötig, nie mehr melden) – über die Dienste `assistent_offen` und `assistent_entscheiden`.
+
+## Karte
+
+`type: custom:pebs-fritzbox-karte` (wird automatisch geladen, keine Ressource nötig) mit den Reitern
+
+- **Rückrufe** – offene Rückrufe mit *Anrufen*, *Erledigt*, *In 2 Std.* und unter *Mehr*: wer zurückruft, „immer an …“,
+  Notiz, über die FRITZ!Box wählen, kein Rückruf nötig, nie mehr melden. Darunter die erledigten der letzten 14 Tage.
+- **Anrufliste** – alle Anrufe der letzten 14 Tage mit Filter und Suche, je Anruf wer die Meldung bekommt und warum.
+- **Einstellungen** – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
+  festgelegte Nummern), was gemeldet wird, Erinnerung und Ruhezeit, Verbindung, zuletzt gesendete Meldungen.
+
+Optionen: `tab` (`rueckrufe` | `anrufe` | `einstellungen`), `titel`. Jeder Reiter hat unten zugeklappte Erklärungen.
+
+## Einrichtung
+
+1. Voraussetzung: die Integration **FRITZ!Box Tools** – deren Zugang (Adresse, Benutzer, Kennwort) wird mitbenutzt.
+   Der Benutzer braucht das Recht „Sprachnachrichten, Faxnachrichten, FRITZ!App Fon und Anrufliste“.
+2. Im Marketplace dieses Repository als benutzerdefiniertes Repository (Integration) hinzufügen und herunterladen,
+   Home Assistant neu starten.
+3. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs FRITZ!Box-Infos** (nichts einzugeben).
+4. Die Karte auf ein Dashboard legen und unter *Einstellungen* festlegen, wer Meldungen bekommt und wie.
+
+Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung übernommen.
+
+## Entitäten, Ereignisse, Dienste
+
+- `sensor.pebs_fritzbox_offene_rueckrufe` (Anzahl, Attribut `rueckrufe`), `sensor.pebs_fritzbox_letzter_anruf`
+- `todo.pebs_fritzbox_rueckrufe` – abhaken = erledigt, löschen = kein Rückruf nötig
+- Ereignisse `pebs_fritzbox_anruf` (jeder neue Eintrag der Anrufliste, mit `fuer`) und `pebs_fritzbox_klingelt`
+
+| Dienst | Zweck |
+|---|---|
+| `pebs_fritzbox.aktualisieren` | Anrufliste (und Telefonbücher, Nummern) jetzt holen |
+| `pebs_fritzbox.daten` | alles für die Karte |
+| `pebs_fritzbox.einstellungen` | Personen, Kanäle, Zuordnung, Erinnerung, Ruhezeit (nur Administratoren) |
+| `pebs_fritzbox.rueckruf` | erledigt, ignorieren, wieder_oeffnen, uebernehmen, immer, zuordnen, spaeter, sperren, notiz |
+| `pebs_fritzbox.regel` | Nummer immer bestimmten Personen melden, nie melden oder Regel löschen |
+| `pebs_fritzbox.test` | Testmeldung an eine Person (App, WhatsApp, E-Mail) |
+| `pebs_fritzbox.waehlen` | über die Wählhilfe der FRITZ!Box anrufen |
+| `pebs_fritzbox.assistent_offen` / `assistent_entscheiden` | für „Zu entscheiden“ im peBs Assistent |
+
+## Entwicklung
+
+`python -m pytest -q tests` (ohne Home Assistant, `tests/ha_attrappe.py`), danach `node tests/karte_test.mjs`.
+Hinweise für Änderungen: [CLAUDE.md](CLAUDE.md).

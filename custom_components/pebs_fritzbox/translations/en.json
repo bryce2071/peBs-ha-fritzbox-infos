@@ -1,0 +1,266 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs FRITZ!Box-Infos",
+        "description": "Reads the call list of your FRITZ!Box and reminds the right person of missed calls – via app, WhatsApp, e-mail and in peBs Assistent. Access to the FRITZ!Box comes from the FRITZ!Box Tools integration. Set up people, channels and assignment in the card afterwards."
+      }
+    },
+    "abort": {
+      "already_configured": "peBs FRITZ!Box-Infos is already set up.",
+      "keine_fritzbox": "Please set up the FRITZ!Box Tools integration first – its access is reused."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "offene_rueckrufe": {
+        "name": "Open callbacks"
+      },
+      "letzter_anruf": {
+        "name": "Last call"
+      }
+    },
+    "todo": {
+      "rueckrufe": {
+        "name": "Callbacks"
+      }
+    }
+  },
+  "selector": {
+    "rueckruf_aktion": {
+      "options": {
+        "erledigt": "Done",
+        "ignorieren": "No callback needed",
+        "wieder_oeffnen": "Reopen",
+        "uebernehmen": "Take over (person)",
+        "immer": "Always to this person",
+        "zuordnen": "Assign (people)",
+        "spaeter": "Remind later",
+        "sperren": "Never report this number",
+        "notiz": "Note"
+      }
+    },
+    "kanal": {
+      "options": {
+        "alle": "All channels",
+        "app": "Home Assistant app",
+        "whatsapp": "WhatsApp",
+        "mail": "E-mail"
+      }
+    }
+  },
+  "services": {
+    "aktualisieren": {
+      "name": "Refresh",
+      "description": "Fetch the call list from the FRITZ!Box now (otherwise after each hang-up and regularly).",
+      "fields": {
+        "stammdaten": {
+          "name": "Phone books and numbers",
+          "description": "Also re-read phone books and own numbers."
+        }
+      }
+    },
+    "daten": {
+      "name": "Data",
+      "description": "Everything for the card: open callbacks, call list, settings, status."
+    },
+    "einstellungen": {
+      "name": "Settings",
+      "description": "Change people with their channels, assignment, reminders and quiet hours. Only given parts change.",
+      "fields": {
+        "personen": {
+          "name": "People",
+          "description": "List of people with app devices, WhatsApp number, e-mail address and switches."
+        },
+        "nummern": {
+          "name": "Own numbers",
+          "description": "Own phone number → people it belongs to."
+        },
+        "telefonbuecher": {
+          "name": "Phone books",
+          "description": "FRITZ!Box phone book → people."
+        },
+        "geraete": {
+          "name": "Phones",
+          "description": "FRITZ!Box phone → person (for earlier calls)."
+        },
+        "melden": {
+          "name": "What to report",
+          "description": "verpasst, ab, abgewiesen, angenommen, anonym – each on or off."
+        },
+        "erinnern_nach_min": {
+          "name": "Remind after",
+          "description": "Remind this many minutes after the message if still open (0 = never)."
+        },
+        "erinnern_max": {
+          "name": "Maximum reminders",
+          "description": "Remind at most this often."
+        },
+        "ruhe_an": {
+          "name": "Quiet hours",
+          "description": "No messages during quiet hours – they come afterwards."
+        },
+        "ruhe_von": {
+          "name": "Quiet hours from",
+          "description": "Start of quiet hours."
+        },
+        "ruhe_bis": {
+          "name": "Quiet hours until",
+          "description": "End of quiet hours."
+        },
+        "auto_erledigt": {
+          "name": "Done automatically",
+          "description": "Callback done when someone called back via the FRITZ!Box or the number called again and someone answered."
+        },
+        "ablauf_tage": {
+          "name": "Keep open",
+          "description": "Remove from the list after this many days without callback (0 = never)."
+        },
+        "assistent": {
+          "name": "In peBs Assistent",
+          "description": "Show open callbacks in peBs Assistent under decisions."
+        },
+        "monitor": {
+          "name": "Call monitor",
+          "description": "Use the FRITZ!Box call monitor (message seconds after hang-up)."
+        },
+        "abfrage_s": {
+          "name": "Poll every",
+          "description": "Without call monitor fetch the call list this often."
+        },
+        "mail_konto": {
+          "name": "E-mail account",
+          "description": "Send e-mails with the account of this IMAP integration."
+        },
+        "link": {
+          "name": "Card page",
+          "description": "Path of the dashboard page a tap on the message opens."
+        },
+        "fritz_eintrag": {
+          "name": "FRITZ!Box",
+          "description": "FRITZ!Box Tools entry (empty = automatic)."
+        },
+        "erster_import_h": {
+          "name": "First fetch",
+          "description": "Silently take over missed calls of this many hours on the first fetch."
+        }
+      }
+    },
+    "rueckruf": {
+      "name": "Callback",
+      "description": "Mark a callback done, take it over, assign it, remind later, note – or never report the number again.",
+      "fields": {
+        "id": {
+          "name": "Callback",
+          "description": "ID of the callback."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "What should happen?"
+        },
+        "person": {
+          "name": "Person",
+          "description": "For take over and always: who."
+        },
+        "personen": {
+          "name": "People",
+          "description": "For assign: for whom."
+        },
+        "stunden": {
+          "name": "Hours",
+          "description": "For later: remind in this many hours."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "For note: the text."
+        }
+      }
+    },
+    "regel": {
+      "name": "Rule for a number",
+      "description": "Always report calls of a number to certain people, never report them, or delete the rule (without people).",
+      "fields": {
+        "nummer": {
+          "name": "Number",
+          "description": "Phone number of the caller."
+        },
+        "personen": {
+          "name": "People",
+          "description": "Who gets the calls."
+        },
+        "ignorieren": {
+          "name": "Never report",
+          "description": "Do not report calls of this number."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name as a reminder."
+        }
+      }
+    },
+    "test": {
+      "name": "Test message",
+      "description": "Send a test message to a person – shows whether app, WhatsApp and e-mail arrive.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "ID of the person."
+        },
+        "kanal": {
+          "name": "Channel",
+          "description": "Which way."
+        }
+      }
+    },
+    "waehlen": {
+      "name": "Dial via FRITZ!Box",
+      "description": "Dial help: the FRITZ!Box rings your phone and dials the number after you pick up.",
+      "fields": {
+        "nummer": {
+          "name": "Number",
+          "description": "Call this number."
+        }
+      }
+    },
+    "assistent_offen": {
+      "name": "For peBs Assistent: open",
+      "description": "Open callbacks with actions for decisions in peBs Assistent.",
+      "fields": {
+        "nur_anzahl": {
+          "name": "Count only",
+          "description": "Only the number of open callbacks."
+        },
+        "mit_verworfen": {
+          "name": "With done ones",
+          "description": "Also recently closed ones to restore."
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "For peBs Assistent: decide",
+      "description": "Apply a decision from peBs Assistent.",
+      "fields": {
+        "gruppe": {
+          "name": "Group",
+          "description": "Always rueckrufe."
+        },
+        "id": {
+          "name": "Callback",
+          "description": "ID of the callback."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "erledigt, person:<id>, spaeter, ignorieren, sperren or wiederherstellen."
+        },
+        "werte": {
+          "name": "Values",
+          "description": "Not used."
+        },
+        "trotzdem": {
+          "name": "Anyway",
+          "description": "Not used."
+        }
+      }
+    }
+  }
+}

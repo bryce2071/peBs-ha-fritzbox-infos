@@ -1,0 +1,192 @@
+aktualisieren:
+  fields:
+    stammdaten:
+      selector:
+        boolean:
+
+daten:
+
+einstellungen:
+  fields:
+    personen:
+      selector:
+        object:
+    nummern:
+      selector:
+        object:
+    telefonbuecher:
+      selector:
+        object:
+    geraete:
+      selector:
+        object:
+    melden:
+      selector:
+        object:
+    erinnern_nach_min:
+      selector:
+        number:
+          min: 0
+          max: 2880
+          unit_of_measurement: min
+    erinnern_max:
+      selector:
+        number:
+          min: 0
+          max: 5
+    ruhe_an:
+      selector:
+        boolean:
+    ruhe_von:
+      example: "22:00"
+      selector:
+        text:
+    ruhe_bis:
+      example: "07:00"
+      selector:
+        text:
+    auto_erledigt:
+      selector:
+        boolean:
+    ablauf_tage:
+      selector:
+        number:
+          min: 0
+          max: 60
+    assistent:
+      selector:
+        boolean:
+    monitor:
+      selector:
+        boolean:
+    abfrage_s:
+      selector:
+        number:
+          min: 20
+          max: 3600
+          unit_of_measurement: s
+    mail_konto:
+      selector:
+        text:
+    link:
+      example: "/dashboard-pit/anrufe"
+      selector:
+        text:
+    fritz_eintrag:
+      selector:
+        text:
+    erster_import_h:
+      selector:
+        number:
+          min: 0
+          max: 168
+
+rueckruf:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+    aktion:
+      required: true
+      example: "erledigt"
+      selector:
+        select:
+          translation_key: rueckruf_aktion
+          options:
+            - "erledigt"
+            - "ignorieren"
+            - "wieder_oeffnen"
+            - "uebernehmen"
+            - "immer"
+            - "zuordnen"
+            - "spaeter"
+            - "sperren"
+            - "notiz"
+    person:
+      selector:
+        text:
+    personen:
+      selector:
+        object:
+    stunden:
+      selector:
+        number:
+          min: 0.25
+          max: 72
+          step: 0.25
+          unit_of_measurement: h
+    notiz:
+      selector:
+        text:
+
+regel:
+  fields:
+    nummer:
+      required: true
+      selector:
+        text:
+    personen:
+      selector:
+        object:
+    ignorieren:
+      selector:
+        boolean:
+    name:
+      selector:
+        text:
+
+test:
+  fields:
+    person:
+      required: true
+      selector:
+        text:
+    kanal:
+      selector:
+        select:
+          translation_key: kanal
+          options:
+            - "alle"
+            - "app"
+            - "whatsapp"
+            - "mail"
+
+waehlen:
+  fields:
+    nummer:
+      required: true
+      selector:
+        text:
+
+assistent_offen:
+  fields:
+    nur_anzahl:
+      selector:
+        boolean:
+    mit_verworfen:
+      selector:
+        boolean:
+
+assistent_entscheiden:
+  fields:
+    gruppe:
+      required: true
+      example: "rueckrufe"
+      selector:
+        text:
+    id:
+      required: true
+      selector:
+        text:
+    aktion:
+      required: true
+      example: "erledigt"
+      selector:
+        text:
+    werte:
+      selector:
+        object:
+    trotzdem:
+      selector:
+        boolean:
