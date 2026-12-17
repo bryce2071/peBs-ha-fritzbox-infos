@@ -32,3 +32,14 @@
 - Knöpfe der App-Meldung: „Zurückrufen“ als URI – Android `intent:<nummer>#Intent;action=android.intent.action.DIAL;scheme=tel;end`, iPhone `tel:` (Plattform aus dem mobile_app-Eintrag).
 - peBs Assistent: „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden` (Aufbau der Antwort siehe README des Assistenten). Hier Gruppe `rueckrufe`, Aktionen `erledigt`, `person:<id>`, `spaeter`, `ignorieren`, `sperren`, `wiederherstellen`. Ändert der Assistent das Format, hier mitziehen.
 - Karte `frontend/pebs-fritzbox-karte.js`: Reiter Anrufliste, Anrufbeantworter (Spieler mit `<audio>` und signierter Adresse), Einstellungen. Offene Rückrufe zeigt die Karte nicht – sie werden im peBs Assistent bearbeitet; der Knopf „… Rückrufe offen“ springt mit `window.pebsAssistent.oeffnen` (Ansicht „entscheiden“, Gruppe `rueckrufe`) dorthin. Aufbau: oben Hilfen, dann die Bausteine „gleich in allen peBs-Karten“ (Rückmeldung beim Speichern, animierter Aktualisieren-Knopf, ✕ zum Leeren, Markieren und kopieren, Weitergeben) – unverändert aus den anderen peBs-Karten übernehmen, wenn sie sich dort ändern –, dann die Klasse `PebsFritzKarte`. Einstellungen werden als Entwurf bearbeitet und mit einem „Speichern“ übergeben. Jeder Reiter endet mit zugeklappten Erklärungen (`_erkl…`) – neue Funktionen dort beschreiben.
+
+## Position halten (gemeinsamer Baustein)
+
+- `PebsPosition` steht vor den übrigen gemeinsamen Bausteinen und ist in allen peBs-Karten gleich (zuletzt aus peBs
+  Kostenaufstellung 1.6.0) – Änderungen in allen Karten mitziehen. Eingebunden mit `PebsPosition.anbinden(this.shadowRoot)`
+  direkt nach `attachShadow`: Was angetippt wurde, bleibt beim Neuzeichnen an seiner Stelle (verschwindet es, rückt das
+  Nächste nach); ohne Tippen bleibt stehen, was oben im Bild ist. Eigenes Rollen, Mausrad, Tasten und eine Größenänderung
+  des Bildes (Handy-Tastatur) beenden den Halt.
+- Von selbst rollt die Karte nur über `PebsPosition.zeigen(el)`: nur so weit, dass der Anfang zu sehen ist
+  (`{ ganz: true }`: das ganze Element, wenn es passt) – kein `scrollIntoView` mit `block: "start"`/`"center"`, nie von
+  selbst ganz nach oben. `{ oben: true }` nur für Sprünge aus einer anderen Karte (Link mit Parameter).
