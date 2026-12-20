@@ -6,6 +6,13 @@ import vm from "node:vm";
 
 const quelle = fs.readFileSync(new URL("../custom_components/pebs_fritzbox/frontend/pebs-fritzbox-karte.js", import.meta.url), "utf8");
 const ansicht = JSON.parse(fs.readFileSync(new URL("./beispiele/ansicht.json", import.meta.url), "utf8"));
+// Die Beispiel-Anrufe haben feste Zeiten: Die Uhr der Karte steht eine Stunde nach dem letzten Anruf – sonst fehlt
+// „Heute“ an jedem anderen Tag als dem, an dem tests/beispiele/ansicht.json entstanden ist.
+const JETZT = Math.max(...ansicht.anrufe.map((a) => Date.parse(a.zeit)).filter((z) => !Number.isNaN(z))) + 3600000;
+class FesteUhr extends Date {
+  constructor(...a) { if (a.length) super(...a); else super(JETZT); }
+  static now() { return JETZT; }
+}
 
 class Element {
   constructor(tag = "div") {
@@ -50,7 +57,7 @@ class ShadowRoot extends Element {
 
 let Karte = null;
 const welt = {
-  console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, Promise, Date, Intl, JSON, Math, Number, String, Array, Object, Set, Map, WeakMap, RegExp, Error, encodeURIComponent, decodeURIComponent, isNaN, parseFloat, parseInt,
+  console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, Promise, Date: FesteUhr, Intl, JSON, Math, Number, String, Array, Object, Set, Map, WeakMap, RegExp, Error, encodeURIComponent, decodeURIComponent, isNaN, parseFloat, parseInt,
   HTMLElement: class { attachShadow() { this.shadowRoot = new ShadowRoot(); return this.shadowRoot; } },
   customElements: { define(name, k) { if (name === "pebs-fritzbox-karte") Karte = k; }, get: () => undefined },
   CSSStyleSheet: class { replaceSync() {} },
