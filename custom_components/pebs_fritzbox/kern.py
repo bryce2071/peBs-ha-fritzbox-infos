@@ -37,6 +37,7 @@ from .const import (
     DIENST_RUECKRUF,
     DIENST_TEST,
     DIENST_WAEHLEN,
+    DOMAIN,
     EREIGNIS_ANRUF,
     EREIGNIS_APP,
     EREIGNIS_KLINGELT,
@@ -130,6 +131,7 @@ class FritzKern:
         if self.daten.get("basis") and not self.daten.get("basis_zeit"):
             self.daten["basis_zeit"] = self.daten.get("letzter_abruf") or logik.iso(self._jetzt())
         self.daten["version"] = VERSION
+        self._vb_stand = logik.verbund_stand(self.daten.get("rueckrufe") or [])  # peBs-Verbund (ab 1.5.0)
         self._ansicht_bauen()
 
     async def async_start(self) -> None:
@@ -157,6 +159,27 @@ class FritzKern:
         if speichern:
             self._speichern()
         async_dispatcher_send(self.hass, SIGNAL_NEU)
+        self._verbund_pruefen()
+
+    # ------------------------------------------------------------ peBs-Verbund (ab 1.5.0)
+
+    def _verbund_pruefen(self) -> None:
+        """Rückruf erledigt, nicht nötig oder wieder offen → der Zentrale im peBs Assistenten melden (mit dem Schlüssel
+        der Anrufe aus „Weitergeben“): Sie hakt Aufgaben daraus in peBs Familienaufgaben ab und legt Claude-Fragen ab."""
+        rueckrufe = self.daten.get("rueckrufe") or []
+        meldungen = logik.verbund_meldungen(getattr(self, "_vb_stand", {}), rueckrufe)
+        self._vb_stand = logik.verbund_stand(rueckrufe)
+        if meldungen and self.hass.services.has_service(ASSISTENT_DOMAIN, "verbund_status"):
+            self.hass.async_create_task(self._verbund_melden(meldungen))
+
+    async def _verbund_melden(self, meldungen: list[dict[str, Any]]) -> None:
+        for m in meldungen:
+            try:
+                async with asyncio.timeout(30):
+                    await self.hass.services.async_call(ASSISTENT_DOMAIN, "verbund_status",
+                                                        {"herkunft": DOMAIN, **m}, blocking=True)
+            except Exception as err:  # noqa: BLE001 – ohne Zentrale bleibt alles hier, wie es ist
+                _LOGGER.debug("peBs FRITZ!Box: Meldung an den peBs-Verbund fehlgeschlagen: %s", err)
 
     @property
     def e(self) -> dict[str, Any]:

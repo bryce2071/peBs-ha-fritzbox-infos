@@ -398,3 +398,21 @@ def test_aufnahme_fuer_browser():
     assert logik.wav_dauer(breit) == 2.0
     assert logik.wav_dauer(logik.wav_fuer_browser(alaw_wav(bytes(8000)))[0]) == 1.0
     assert logik.wav_dauer(b"kein wav") is None
+
+
+def test_verbund_schluessel_und_meldungen():
+    # gleicher Schlüssel wie PebsWeitergeben.schluessel in den Karten (Wert aus dem peBs Assistenten)
+    assert logik.wg_schluessel("peBs Kontoauszüge", "hinweis:neu:777e94a5") == "w1hgpxyn"
+    assert logik.anruf_schluessel("1|01.01.26 10:00") == logik.wg_schluessel(
+        "peBs FRITZ!Box-Infos", "fritz-anruf-1|01.01.26 10:00")
+    r = {"id": "r1", "status": "offen", "nummer": "01701110001", "anrufe": ["a1", "a2", "a3", "a4"]}
+    vorher = logik.verbund_stand([r])
+    assert logik.verbund_meldungen(vorher, [r]) == []  # nichts geändert
+    r["status"] = "erledigt"
+    m = logik.verbund_meldungen(vorher, [r])
+    assert [x["id"] for x in m] == ["anruf:a2", "anruf:a3", "anruf:a4"]  # die letzten drei Anrufe
+    assert all(x["status"] == "erledigt" and x["schluessel"] == logik.anruf_schluessel(x["id"][6:]) for x in m)
+    # „abgelaufen“ meldet nichts, wieder offen nach erledigt schon
+    assert logik.verbund_meldungen({"r1": "offen"}, [{**r, "status": "abgelaufen"}]) == []
+    assert {x["status"] for x in logik.verbund_meldungen({"r1": "erledigt"}, [{**r, "status": "offen"}])} == {"offen"}
+    assert logik.verbund_meldungen({}, [r]) == []  # neuer Rückruf: nichts zu melden

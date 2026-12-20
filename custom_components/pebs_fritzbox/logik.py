@@ -1141,6 +1141,9 @@ def assistent_gruppe(daten: dict[str, Any], jetzt: datetime, mit_verworfen: bool
             "unter": " · ".join(unter),
             "hinweis": hinweis.strip(),
             "aktionen": aktionen,
+            # ab 1.5.0 (peBs-Verbund): Schlüssel aus „Weitergeben“ des letzten Anrufs – der peBs Assistent (ab 1.73.3)
+            # zeigt darunter Aufgaben und Claude-Fragen, die daraus entstanden sind
+            **({"schluessel": anruf_schluessel(r["anrufe"][-1])} if (r.get("anrufe") or [None])[-1] else {}),
         }
 
     liste = [eintrag(r) for r in sorted(offene(daten["rueckrufe"]), key=lambda x: x.get("letzte") or "", reverse=True)
@@ -1164,3 +1167,56 @@ def assistent_gruppe(daten: dict[str, Any], jetzt: datetime, mit_verworfen: bool
 
 
 STATUS_TEXT = {"offen": "offen", "erledigt": "erledigt", "ignoriert": "kein Rückruf nötig", "abgelaufen": "abgelaufen"}
+
+
+# ------------------------------------------------------------ peBs-Verbund (ab 1.5.0)
+# Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in docs/verbund.md). Aus einem Anruf entstehen über
+# „Weitergeben“ (Als Aufgabe „Zurückrufen: …“, Claude fragen) Aufgaben und Fragen – wird der Rückruf erledigt (auch von
+# selbst) oder ist keiner nötig, meldet die Integration das der Zentrale mit dem Schlüssel des Anrufs; die schließt dann
+# die Aufgabe in peBs Familienaufgaben und legt Claude-Fragen ab.
+
+VERBUND_QUELLE = "peBs FRITZ!Box-Infos"  # = HERKUNFT in der Karte (Quelle in „Weitergeben“)
+VERBUND_STATUS = {"erledigt": "erledigt", "ignoriert": "ignoriert", "offen": "offen"}
+VERBUND_ANRUFE = 3  # so viele der letzten Anrufe eines Rückrufs
+
+
+def wg_schluessel(quelle: str, eintrag_id: str) -> str:
+    """Schlüssel eines Eintrags wie PebsWeitergeben.schluessel in der Karte (FNV-1a über UTF-16, Basis 36)."""
+    h = 0x811C9DC5
+    roh = f"{quelle}|{eintrag_id}".encode("utf-16-le")
+    for i in range(0, len(roh), 2):
+        h ^= roh[i] | (roh[i + 1] << 8)
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    ziffern = "0123456789abcdefghijklmnopqrstuvwxyz"
+    aus = ""
+    while True:
+        h, r = divmod(h, 36)
+        aus = ziffern[r] + aus
+        if not h:
+            return f"w{aus}"
+
+
+def anruf_schluessel(anruf_key: str) -> str:
+    """Schlüssel aus „Weitergeben“ eines Anrufs in der Anrufliste (id „fritz-anruf-<Schlüssel des Anrufs>“)."""
+    return wg_schluessel(VERBUND_QUELLE, f"fritz-anruf-{anruf_key}")
+
+
+def verbund_stand(rueckrufe: list[dict[str, Any]]) -> dict[str, str]:
+    return {str(r.get("id")): str(r.get("status") or "") for r in rueckrufe if r.get("id")}
+
+
+def verbund_meldungen(vorher: dict[str, str], rueckrufe: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Was der Zentrale zu melden ist: je Rückruf, dessen Stand sich geändert hat (erledigt, kein Rückruf nötig, wieder
+    offen – nicht „abgelaufen“), je einer der letzten Anrufe eine Meldung mit dessen Schlüssel."""
+    aus: list[dict[str, Any]] = []
+    for r in rueckrufe:
+        rid, stand = str(r.get("id") or ""), str(r.get("status") or "")
+        alt = vorher.get(rid)
+        if not rid or alt is None or alt == stand or stand not in VERBUND_STATUS:
+            continue
+        if stand == "offen" and alt not in ("erledigt", "ignoriert"):
+            continue
+        for key in [k for k in (r.get("anrufe") or []) if k][-VERBUND_ANRUFE:]:
+            aus.append({"id": f"anruf:{key}", "status": VERBUND_STATUS[stand], "titel": f"Rückruf: {wer_text(r)}",
+                        "schluessel": anruf_schluessel(key)})
+    return aus

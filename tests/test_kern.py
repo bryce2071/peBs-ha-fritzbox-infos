@@ -29,6 +29,7 @@ from conftest import (
 import pytest
 
 from custom_components import pebs_fritzbox
+from custom_components.pebs_fritzbox import logik
 from custom_components.pebs_fritzbox import kern as kern_modul, melden
 from custom_components.pebs_fritzbox.const import DOMAIN, VERSION
 from custom_components.pebs_fritzbox.fritz import FritzFehler
@@ -292,6 +293,22 @@ async def test_dienste_assistent_todo_und_regeln(hass):
     assert kern._rueckruf(rid)["fuer"] == ["bert"]  # noqa: SLF001
     assert len(hass.services.von("notify", "mobile_app_handy_bert")) == 1  # Bert wurde jetzt benachrichtigt
     assert (await _dienst(hass, "assistent_entscheiden", {"gruppe": "x", "id": rid, "aktion": "erledigt"}))["ok"] is False
+    # peBs-Verbund (ab 1.5.0): Schlüssel des letzten Anrufs am Eintrag; erledigt → Meldung an die Zentrale
+    eintrag0 = offen["gruppen"][0]["eintraege"][0]
+    assert eintrag0["schluessel"] == logik.anruf_schluessel(kern._rueckruf(rid)["anrufe"][-1])  # noqa: SLF001
+    hass.services.anmelden("pebs_assistent", "verbund_status")
+    schon = len(getattr(hass, "aufgaben", []))
+    assert (await _dienst(hass, "assistent_entscheiden", {"gruppe": "rueckrufe", "id": rid, "aktion": "erledigt"}))["ok"]
+    for k in hass.aufgaben[schon:]:
+        await k
+    gemeldet = hass.services.von("pebs_assistent", "verbund_status")
+    assert gemeldet and gemeldet[-1]["herkunft"] == "pebs_fritzbox" and gemeldet[-1]["status"] == "erledigt"
+    assert gemeldet[-1]["schluessel"] == eintrag0["schluessel"]
+    schon = len(hass.aufgaben)
+    await _dienst(hass, "rueckruf", {"id": rid, "aktion": "wieder_oeffnen"})
+    for k in hass.aufgaben[schon:]:
+        await k
+    assert hass.services.von("pebs_assistent", "verbund_status")[-1]["status"] == "offen"
     # To-do-Liste
     liste = hass.entitaeten["todo.pebs_fritzbox_rueckrufe"]
     assert [i.uid for i in liste.todo_items] == [rid] and liste.todo_items[0].summary == "Rückruf: 0152 9998877"
@@ -321,6 +338,12 @@ async def test_dienste_assistent_todo_und_regeln(hass):
     assert test["ok"] and set(test["ergebnisse"]) == {"app:mobile_app_handy_bert", "whatsapp", "mail"}
     await _dienst(hass, "waehlen", {"nummer": "0152 9998877"})
     assert Box.gewaehlt == ["01529998877"]
+    # Meldungen an den peBs-Verbund, die die Schritte oben ausgelöst haben (die Attrappe führt sie nicht selbst aus)
+    for k in hass.aufgaben:
+        if getattr(k, "cr_frame", None) is not None and getattr(k, "__qualname__", "").endswith("_verbund_melden"):
+            await k
+    stand = [m["status"] for m in hass.services.von("pebs_assistent", "verbund_status")]
+    assert "ignoriert" in stand and stand[-1] == "offen"  # Regel „nie melden“, danach wieder geöffnet
 
 
 @pytest.mark.asyncio

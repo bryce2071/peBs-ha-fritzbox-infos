@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2636,7 +2636,8 @@ class PebsFritzKarte extends HTMLElement {
       <li>Alle Anrufe der letzten 14 Tage aus der FRITZ!Box: verpasst (rot), beim Anrufbeantworter (orange), angenommen (grün), ausgehend (blau), abgewiesen (grau). Interne Gespräche zwischen den Telefonen fehlen.</li>
       <li>Bei eingehenden Anrufen steht, wer die Meldung bekommt bzw. bekommen würde – angetippt auch, warum.</li>
       <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung) oder die Regel wieder löschen. Festgelegte Nummern stehen auch in den Einstellungen.</li>
-      <li>Die Suche findet Namen, Nummern (auch Teile) und Telefone.</li></ul>`);
+      <li>Die Suche findet Namen, Nummern (auch Teile) und Telefone.</li>
+      <li><b>Aufgaben und Fragen schließen sich mit (peBs-Verbund, neu in 1.5):</b> Hast du an einem Anruf „Als Aufgabe“ („Zurückrufen: …“) oder „Claude fragen“ genutzt, hakt peBs Familienaufgaben die Aufgabe ab und die Claude-Frage wird abgelegt, sobald der Rückruf erledigt ist – auch wenn er sich von selbst erledigt (zurückgerufen oder wieder angerufen und rangegangen) oder „Kein Rückruf nötig“ war. Wird er wieder offen, geht auch die Aufgabe wieder auf. Im peBs Assistenten steht unter dem Rückruf zugeklappt „Dazu in anderen Integrationen“ mit Aufgabe und Frage.</li></ul>`);
   }
 
   // ------------------------------------------------------------ Reiter Anrufbeantworter

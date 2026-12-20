@@ -43,3 +43,16 @@
 - Von selbst rollt die Karte nur über `PebsPosition.zeigen(el)`: nur so weit, dass der Anfang zu sehen ist
   (`{ ganz: true }`: das ganze Element, wenn es passt) – kein `scrollIntoView` mit `block: "start"`/`"center"`, nie von
   selbst ganz nach oben. `{ oben: true }` nur für Sprünge aus einer anderen Karte (Link mit Parameter).
+
+## peBs-Verbund (ab 1.5.0)
+
+- Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in `docs/verbund.md`). Keine eigenen Einträge und kein
+  `verbund_suchen` (Rufnummern bleiben hier). `logik.wg_schluessel` = `PebsWeitergeben.schluessel` der Karte (Quelle
+  `VERBUND_QUELLE` = `HERKUNFT` der Karte), `logik.anruf_schluessel` = Schlüssel aus „Weitergeben“ eines Anrufs (id
+  `fritz-anruf-<Schlüssel des Anrufs>` – ändert sich die id in der Karte, hier mitziehen). Einträge in „Zu entscheiden“
+  tragen `schluessel` (letzter Anruf des Rückrufs; der Assistent zeigt ab 1.73.3 Aufgaben und Claude-Fragen darunter).
+  `kern._verbund_pruefen` (in `_fertig`) vergleicht den Stand der Rückrufe mit `_vb_stand` (beim Laden gesetzt) und
+  meldet erledigt / ignoriert / wieder offen (`logik.verbund_meldungen`, je einer der letzten `VERBUND_ANRUFE` Anrufe,
+  nicht „abgelaufen“) an `pebs_assistent.verbund_status` – die Zentrale hakt Aufgaben ab und legt Claude-Fragen ab.
+  Erklärung unter „Was steht in der Anrufliste?“. Tests: `test_verbund_schluessel_und_meldungen`,
+  `test_dienste_assistent_todo_und_regeln`.
