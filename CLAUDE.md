@@ -88,3 +88,14 @@
   „heute“ oder „vor 5 Min.“. `zeit` ist der letzte gelungene Abruf der Integration; lädt der Knopf nur die Ansicht neu,
   der Zeitpunkt dieses Ladens. Nach dem Aktualisieren muss dort die neue Zeit stehen.
 - `pebsStand` steht direkt hinter `PebsAktualisieren` und ist in allen peBs-Karten gleich.
+
+## „Antworten“ im Baustein „Weitergeben“ (gemeinsamer Baustein, ab 1.4.0)
+
+- Wunsch des Nutzers (20.12.2026): direkt unter Claudes Antwort antworten können, ohne woandershin zu springen.
+- Unter der letzten beantworteten Rückfrage aus „Claude fragen“ steht „Antworten“ – das Feld öffnet sich genau dort
+  (`fragenFormular(karte, k, auf)`), gesendet über `pebs_assistent.frage` mit `antwort_auf`; Claude sieht dabei Frage
+  und Antwort davor. Erklärung zugeklappt in der Hilfe („Claude antworten (neu in 1.4)“). Abhaken durch Claude
+  (`erledigen` → `<domain>.eintrag_erledigt`, peBs Assistent ab 1.68.0) gibt diese Karte nicht mit – ohne ändert sich
+  nichts. Den Baustein in allen peBs-Karten gleich halten (Vorlage: eine aktuelle Karte, z. B. peBs Kontoauszüge).
+- `tests/karte_test.mjs` rechnet ab 1.4.0 mit fester Uhr (eine Stunde nach dem letzten Beispielanruf) – sonst fehlte
+  „Heute“ an jedem anderen Tag als dem der Beispieldaten.
