@@ -59,3 +59,8 @@
   nicht „abgelaufen“) an `pebs_assistent.verbund_status` – die Zentrale hakt Aufgaben ab und legt Claude-Fragen ab.
   Erklärung unter „Was steht in der Anrufliste?“. Tests: `test_verbund_schluessel_und_meldungen`,
   `test_dienste_assistent_todo_und_regeln`.
+
+## Weitere zeigen: Ansicht bleibt stehen (ab 1.5.2)
+
+- Jeder Knopf, der Zeilen nachlädt („Weitere zeigen“, „Alle … zeigen“), bekommt das Attribut `data-pebs-weiter` (bei
+  Umschaltern nur zugeklappt). `PebsPosition` hält dann fest, was über dem Knopf steht; die neuen Zeilen wachsen nach unten.
