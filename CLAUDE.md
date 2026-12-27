@@ -114,3 +114,17 @@
   solange beide passen. Nach „Rückgängig“ ist der Rückruf offen, die Meldungen kommen nicht neu.
 - Karte: die Anrufzeile (`_anrufHtml`) gibt bei offenem Rückruf `erledigen` mit; Hilfe „Claude hakt mit ab (neu in 1.7)“
   unter „Bedienung der Karte“. Test: `test_claude_hakt_rueckruf_ab`.
+
+## Fragen an Claude als orange Zahl (ab 1.8.0, Regel für alle peBs-Karten mit „Claude fragen“)
+
+- Wunsch des Nutzers (27.12.2026): Alles, was er in Home Assistant in ein Claude-Feld eingibt, bekommt eine orange Zahl
+  und zählt in jedem Bereich mit, wo das geht – vom Absenden, bis die Antwort gesehen ist.
+- Der Baustein „Weitergeben“ (gleich in allen peBs-Karten, Stand peBs Assistent 1.97.0) schickt beim Fragen den Reiter
+  mit (`pebsReiter()` der Karte) und hat die Helfer `claudeAnzahl` (je Eintrag, Schlüssel wie bei
+  `PebsWeitergeben.knoepfe`), `claudeJeReiter` (Fragen ohne oder mit unbekanntem Reiter zählen beim angegebenen Reiter,
+  so ergeben die Reiter zusammen alle Fragen der Karte), `claudeZahl` (orange mit Sprechblase, `.pebs-claude-zahl`) und
+  `claudeNeu` (in `set hass`: neu zeichnen, wenn sich die Zahlen ändern). Daten: `sensor.pebs_assistent_in_arbeit`,
+  Attribute `claude_schluessel` und `claude_reiter`. peBs Menü-Zahlen färbt die Zahl grau, wenn „Fragen an Claude“ der
+  Karte nicht mitzählt.
+- Hier: Zahl an den Reitern (`claudeJeReiter` in der Reiterleiste, ältere Fragen ohne Reiter beim ersten Reiter), an jeder Nachricht auf dem Anrufbeantworter (`fritz-ab-<key>-<zeit>`), `pebsReiter()` = `this._tab`, `set hass` zeichnet bei `claudeNeu` neu. Anrufe tragen die Zahl am Knopf „Claude fragen“ (peBs Menü-Zahlen). Hilfe: Punkt in den Erklärungen.
+- Neue Einträge mit „Claude fragen“ bekommen die Zahl ebenso, neue Bereiche die Summe ihrer Einträge.
