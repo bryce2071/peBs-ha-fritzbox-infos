@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.5.2";
+const VERSION = "1.6.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -930,6 +930,16 @@ PebsAktualisieren.STIL = `
     .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
   }
 `;
+
+// ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
+// Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
+// zeit: ISO-Text, Millisekunden oder leer (dann „noch nie“). Reiner Text ohne HTML.
+const pebsStand = (zeit) => {
+  const d = new Date(typeof zeit === "string" ? zeit.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : zeit || NaN);
+  if (Number.isNaN(d.getTime())) return "Zuletzt aktualisiert: noch nie";
+  const z = (n) => String(n).padStart(2, "0");
+  return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+};
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
@@ -2489,7 +2499,7 @@ class PebsFritzKarte extends HTMLElement {
     if (d.offen && !z.offen) teile.push("Kein Rückruf offen");
     if (z.heute !== undefined) teile.push(`${z.heute} ${z.heute === 1 ? "Anruf" : "Anrufe"} heute`);
     if (d.ab?.neu) teile.push(`<b>${d.ab.neu} ${d.ab.neu === 1 ? "neue Nachricht" : "neue Nachrichten"}</b> auf dem AB`);
-    if (s.letzter_abruf) teile.push(`abgefragt ${esc(this._uhr.vor(s.letzter_abruf))}`);
+    if (s.letzter_abruf) teile.push(pebsStand(s.letzter_abruf));
     const chips = [];
     if (z.offen) chips.push(`<button type="button" class="knopf klein rueckruf-knopf" data-aktion="assistent" title="Rückrufe im peBs Assistent unter „Zu entscheiden“ – erledigen, übernehmen, später"><ha-icon icon="mdi:phone-missed"></ha-icon><span>${z.offen} ${z.offen === 1 ? "Rückruf" : "Rückrufe"} offen</span><ha-icon icon="mdi:arrow-right"></ha-icon></button>`);
     if (d.status) {
@@ -2694,6 +2704,7 @@ class PebsFritzKarte extends HTMLElement {
 
   _erklAnrufe() {
     return this._erkl("an-liste", "Was steht in der Anrufliste?", `<ul>
+      <li><b>Zuletzt aktualisiert (neu in 1.6):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.</li>
       <li>Alle Anrufe der letzten 14 Tage aus der FRITZ!Box: verpasst (rot), beim Anrufbeantworter (orange), angenommen (grün), ausgehend (blau), abgewiesen (grau). Interne Gespräche zwischen den Telefonen fehlen.</li>
       <li>Bei eingehenden Anrufen steht, wer die Meldung bekommt bzw. bekommen würde – angetippt auch, warum.</li>
       <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung) oder die Regel wieder löschen. Festgelegte Nummern stehen auch in den Einstellungen.</li>
