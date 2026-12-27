@@ -93,3 +93,14 @@ Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung ü
 
 `python -m pytest -q tests` (ohne Home Assistant, `tests/ha_attrappe.py`), danach `node tests/karte_test.mjs`.
 Hinweise für Änderungen: [CLAUDE.md](CLAUDE.md).
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE).
+
+## Haftungsausschluss
+
+Privates Hobbyprojekt – kostenlos und ohne Gewähr. Die Nutzung erfolgt auf eigene Gefahr; prüfe Ergebnisse und
+Einstellungen selbst, bevor du dich darauf verlässt.
+
+*Private hobby project, provided free of charge and without any warranty – use at your own risk.*

@@ -1076,7 +1076,7 @@ def einstellungen_pruefen(neu: dict[str, Any], alt: dict[str, Any]) -> tuple[dic
     if "link" in neu:
         w = str(neu.get("link") or "").strip()
         if w and not w.startswith("/"):
-            fehler.append("Seite der Karte: ein Pfad wie /dashboard-pit/anrufe.")
+            fehler.append("Seite der Karte: ein Pfad wie /lovelace/anrufe.")
         else:
             e["link"] = w[:120]
     if "fritz_eintrag" in neu:

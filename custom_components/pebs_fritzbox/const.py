@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_fritzbox"
 NAME = "peBs FRITZ!Box-Infos"
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 
 SPEICHER_SCHLUESSEL = "pebs_fritzbox.daten"
 SPEICHER_VERSION = 1

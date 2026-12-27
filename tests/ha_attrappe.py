@@ -385,7 +385,7 @@ class Benutzer:
 
 class Auth:
     def __init__(self) -> None:
-        self.benutzer = {"admin": Benutzer("Peter", True), "kind": Benutzer("Kind", False)}
+        self.benutzer = {"admin": Benutzer("Pia", True), "kind": Benutzer("Kind", False)}
 
     async def async_get_user(self, user_id: str) -> Benutzer | None:
         return self.benutzer.get(user_id)

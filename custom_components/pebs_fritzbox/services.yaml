@@ -69,7 +69,7 @@ einstellungen:
       selector:
         text:
     link:
-      example: "/dashboard-pit/anrufe"
+      example: "/lovelace/anrufe"
       selector:
         text:
     fritz_eintrag:
