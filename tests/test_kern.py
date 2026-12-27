@@ -149,10 +149,11 @@ async def _einrichten(hass: Any) -> Any:
     hass.config_entries.liste.append(eintrag)
     await pebs_fritzbox.async_setup_entry(hass, eintrag)
     eintrag.state = ha_attrappe.ConfigEntryState.LOADED
-    for koroutine in getattr(hass, "aufgaben", []):
-        koroutine.close()  # erster Takt: die Tests rufen _takt selbst auf
-    hass.aufgaben = []
     kern = eintrag.runtime_data
+    # Der erste Takt läuft erst nach dem Start von Home Assistant (nach_start.py) – die Tests rufen _takt selbst auf
+    assert not getattr(hass, "aufgaben", []) and [e[1] for e in hass.spaeter].count(kern._takt) == 1  # noqa: SLF001
+    hass.spaeter[:] = [e for e in hass.spaeter if e[1] != kern._takt]  # noqa: SLF001
+    hass.aufgaben = []
     await _dienst(hass, "einstellungen", {
         "personen": personen(), "nummern": {FESTNETZ_A: ["anna"], FESTNETZ_B: ["bert"]},
         "telefonbuecher": {"1": ["bert"]}, "mail_konto": "imap:imap1", "link": "/dashboard-test/anrufe",

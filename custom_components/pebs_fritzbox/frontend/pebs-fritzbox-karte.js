@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.8.0";
+const VERSION = "1.8.1";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2984,6 +2984,7 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Telefone</b>: Gehört ein Mobilteil einer Person, merkt sich die Integration, wer mit welcher Nummer gesprochen hat – spätere verpasste Anrufe dieser Nummer gehen an diese Person.</li>
       <li>Alles, was sich so nicht ableiten lässt, bekommen alle mit „bekommt Unklares“.</li></ul>`)
       + this._erkl("ei-verbindung", "Verbindung zur FRITZ!Box", `<ul>
+      <li><b>Nach einem Neustart (neu in 1.8.1):</b> Neu geholt wird erst, wenn Home Assistant fertig gestartet ist – Anrufe von davor kommen gleich danach aus der Anrufliste. So hält das Einlesen den Start nicht auf.</li>
       <li>Der Zugang (Adresse, Benutzer, Kennwort) kommt aus der Integration <b>FRITZ!Box Tools</b> – hier gibt es nichts einzutragen. Der Benutzer braucht in der FRITZ!Box das Recht „Sprachnachrichten, Faxnachrichten, FRITZ!App Fon und Anrufliste“.</li>
       <li>Den <b>Anrufmonitor</b> schaltest du einmal an einem Telefon an der FRITZ!Box mit <b>#96*5*</b> ein (aus: #96*4*). Ohne ihn wird die Anrufliste regelmäßig geholt.</li>
       <li>Für <b>Über die FRITZ!Box wählen</b> in der FRITZ!Box unter Telefonie → Anrufe → Wählhilfe einschalten und das Telefon wählen.</li>

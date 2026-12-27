@@ -14,7 +14,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
 
@@ -56,6 +55,7 @@ from .const import (
     TAKT,
     VERSION,
 )
+from .nach_start import async_call_later, async_track_time_interval
 from .fritz import Anrufmonitor, FritzFehler, FritzZugang
 
 _LOGGER = logging.getLogger(__name__)
@@ -138,7 +138,7 @@ class FritzKern:
     async def async_start(self) -> None:
         self._abmelden.append(async_track_time_interval(self.hass, self._takt, timedelta(seconds=TAKT)))
         self._abmelden.append(self.hass.bus.async_listen(EREIGNIS_APP, self._app_aktion))
-        self.hass.async_create_task(self._takt())
+        self._abmelden.append(async_call_later(self.hass, 1, self._takt))  # gleich nach dem Start von Home Assistant
 
     async def async_stop(self) -> None:
         for ab in self._abmelden:

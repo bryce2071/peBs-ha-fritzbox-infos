@@ -128,3 +128,17 @@
   Karte nicht mitzählt.
 - Hier: Zahl an den Reitern (`claudeJeReiter` in der Reiterleiste, ältere Fragen ohne Reiter beim ersten Reiter), an jeder Nachricht auf dem Anrufbeantworter (`fritz-ab-<key>-<zeit>`), `pebsReiter()` = `this._tab`, `set hass` zeichnet bei `claudeNeu` neu. Anrufe tragen die Zahl am Knopf „Claude fragen“ (peBs Menü-Zahlen). Hilfe: Punkt in den Erklärungen.
 - Neue Einträge mit „Claude fragen“ bekommen die Zahl ebenso, neue Bereiche die Summe ihrer Einträge.
+
+## Zeitgeber erst nach dem Start (ab 1.8.1, gemeinsamer Baustein)
+
+- `nach_start.py` ist in allen Integrationen mit diesem Baustein gleich (Änderungen überall mitziehen): `async_call_later`
+  und `async_track_time_interval` von dort statt aus `homeassistant.helpers.event` nehmen – `tests/test_nach_start.py`
+  prüft das. Die Zeit läuft erst ab dem fertigen Start. Grund: Home Assistant wartet am Ende des Starts auf alle
+  angemeldeten Aufgaben, höchstens 5 Minuten; das Einlesen hielt den Start so lange auf. Auch der erste Lauf beim Start
+  gehört dahin – kein `hass.async_create_task` in `async_start`.
+  Eingebaut in (Stand 27.12.2026): Assistent, Kostenaufstellung, Versicherungen, Strom & Wasser, Gehaltsabrechnungen,
+  Kontoauszüge, Krankenkassenleistungen, Diabetes-Live, Hausanalyse, Garantieablaufliste, Google Play, Laborwerte,
+  Einkäufe, Update-Überwachung, Grundlast, YouTube-Serien, FRITZ!Box-Infos, BVB-Infos, Geräteverwaltung. Bewusst nicht:
+  YourLoops und Medikamente (Alarme und Erinnerungen sollen nach einem Neustart nicht später kommen), Warmwasser und
+  Aquarium (Steuerung), Logs-Auswertung (misst den Start selbst); Fahrtenbuch und Dawarich warten schon selbst mit
+  `async_at_started`; die übrigen haben beim Start keine solche Aufgabe.

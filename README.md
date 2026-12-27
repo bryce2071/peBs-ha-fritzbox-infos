@@ -5,6 +5,9 @@ verpasste Anrufe – per **Home-Assistant-App** (mit Knöpfen *Zurückrufen*, *E
 **E-Mail** und im **peBs Assistent** unter „Zu entscheiden“. Lässt sich nicht ableiten, für wen der Anruf war, bekommen
 es beide (bzw. alle mit Haken bei „bekommt Unklares“).
 
+> **Start von Home Assistant (ab 1.8.1):** Neu geholt wird erst, wenn Home Assistant fertig gestartet ist – so hält das
+> Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
+
 ## Was sie kann
 
 - **Rückrufe**: Jeder verpasste Anruf (und auf Wunsch jeder beim Anrufbeantworter oder abgewiesene) wird ein offener
