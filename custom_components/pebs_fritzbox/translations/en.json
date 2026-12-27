@@ -288,6 +288,36 @@
           "description": "ID of the message."
         }
       }
+    },
+    "eintrag_erledigt": {
+      "name": "Tick off: call-back (for peBs Assistent)",
+      "description": "Called by peBs Assistent when Claude should tick off an entry (call-back) because you said in your question that it is done for you – with “rueckgaengig” open again.",
+      "fields": {
+        "ziel": {
+          "name": "Target",
+          "description": "Which entry: rueckruf: and the ID of the call-back."
+        },
+        "auftrag": {
+          "name": "Request",
+          "description": "ID of the question in peBs Assistent."
+        },
+        "grund": {
+          "name": "Reason",
+          "description": "Your reply in the question – stored as a note on the entry."
+        },
+        "antwort": {
+          "name": "Answer",
+          "description": "Answer from Claude."
+        },
+        "rueckgaengig": {
+          "name": "Undo",
+          "description": "Open the entries ticked off back then – only while they are unchanged."
+        },
+        "ziele": {
+          "name": "Targets",
+          "description": "When undoing: the entries ticked off back then."
+        }
+      }
     }
   }
 }

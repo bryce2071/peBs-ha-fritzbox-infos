@@ -528,3 +528,45 @@ async def test_diagnose_ohne_persoenliche_daten(hass):
     finally:
         Box.ab_datei = alt
     assert d["anrufbeantworter"]["aufnahme_test"] == {"ergebnis": "fehler", "fehler": "Sitzung abgelaufen"}
+
+
+@pytest.mark.asyncio
+async def test_claude_hakt_rueckruf_ab(hass):
+    """Ab 1.7.0: Dienst eintrag_erledigt – Claude hakt einen offenen Rückruf ab (Meldungen weg, an die Zentrale
+    gemeldet); „Rückgängig“ nur, solange er so steht und für dieselbe Rückfrage."""
+    kern = await _einrichten(hass)
+    await _abruf(kern, anrufliste(), 12, 11, 0)
+    await _abruf(kern, anrufliste(anruf(7, 2, datum(12, 11, 40), gegen=FREMD, eigene=FESTNETZ_A)), 12, 11, 41)
+    rid = kern.ansicht["offen"][0]["id"]
+    hass.services.anmelden("pebs_assistent", "verbund_status")
+    schon = len(getattr(hass, "aufgaben", []))
+    antwort = await _dienst(hass, "eintrag_erledigt", {"ziel": f"rueckruf:{rid}", "auftrag": "f1",
+                                                       "grund": "Hab schon zurückgerufen", "antwort": "Alles klar."})
+    assert antwort["ok"] and antwort["ziele"] == [f"rueckruf:{rid}"] and "erledigt" in antwort["text"]
+    r = kern._rueckruf(rid)  # noqa: SLF001
+    assert (r["status"], r["erledigt_durch"], r["erledigt_von"], r["erledigt_auftrag"]) == (
+        "erledigt", "Claude", "claude", "f1")
+    assert r["erledigt_text"] == "Von Claude abgehakt – deine Antwort: Hab schon zurückgerufen"
+    assert kern.ansicht["offen"] == []
+    assert hass.services.von("notify", "mobile_app_handy_anna")[-1]["message"] == "clear_notification"
+    for k in hass.aufgaben[schon:]:
+        await k
+    assert hass.services.von("pebs_assistent", "verbund_status")[-1]["status"] == "erledigt"
+    # schon erledigt → nichts doppelt; unbekannt bzw. falsche Art → nicht ok
+    assert (await _dienst(hass, "eintrag_erledigt", {"ziel": f"rueckruf:{rid}", "auftrag": "f2"}))["ziele"] == []
+    assert not (await _dienst(hass, "eintrag_erledigt", {"ziel": "rueckruf:gibtsnicht"}))["ok"]
+    assert not (await _dienst(hass, "eintrag_erledigt", {"ziel": "hinweis:1"}))["ok"]
+    # Rückgängig: fremde Rückfrage nicht, die eigene schon
+    zurueck = {"ziel": f"rueckruf:{rid}", "rueckgaengig": True, "ziele": [f"rueckruf:{rid}"]}
+    assert not (await _dienst(hass, "eintrag_erledigt", {**zurueck, "auftrag": "anders"}))["ok"]
+    assert (await _dienst(hass, "eintrag_erledigt", {**zurueck, "auftrag": "f1"}))["ok"]
+    assert r["status"] == "offen" and r["erledigt_von"] == "" and kern.ansicht["offen"][0]["id"] == rid
+    # von Hand erledigt → Claude nimmt nichts zurück
+    await _dienst(hass, "eintrag_erledigt", {"ziel": f"rueckruf:{rid}", "auftrag": "f3"})
+    await _dienst(hass, "rueckruf", {"id": rid, "aktion": "wieder_oeffnen"})
+    await _dienst(hass, "rueckruf", {"id": rid, "aktion": "erledigt"})
+    assert not (await _dienst(hass, "eintrag_erledigt", {**zurueck, "auftrag": "f3"}))["ok"]
+    assert r["status"] == "erledigt" and r["erledigt_von"] == ""
+    for k in hass.aufgaben:  # Meldungen an die Zentrale aus den Schritten oben (die Attrappe führt sie nicht aus)
+        if getattr(k, "cr_frame", None) is not None and getattr(k, "__qualname__", "").endswith("_verbund_melden"):
+            await k

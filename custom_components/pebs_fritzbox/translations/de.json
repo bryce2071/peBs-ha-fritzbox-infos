@@ -288,6 +288,36 @@
           "description": "Kennung der Nachricht."
         }
       }
+    },
+    "eintrag_erledigt": {
+      "name": "Rückruf abhaken (für den peBs Assistenten)",
+      "description": "Ruft der peBs Assistent auf, wenn Claude einen Eintrag (Rückruf) abhaken soll, weil du in der Rückfrage gesagt hast, dass er für dich erledigt ist – mit „rueckgaengig“ wieder offen.",
+      "fields": {
+        "ziel": {
+          "name": "Ziel",
+          "description": "Welcher Eintrag: rueckruf: und die Kennung des Rückrufs."
+        },
+        "auftrag": {
+          "name": "Auftrag",
+          "description": "Kennung der Rückfrage im peBs Assistenten."
+        },
+        "grund": {
+          "name": "Grund",
+          "description": "Deine Antwort in der Rückfrage – steht als Notiz am Eintrag."
+        },
+        "antwort": {
+          "name": "Antwort",
+          "description": "Antwort von Claude."
+        },
+        "rueckgaengig": {
+          "name": "Rückgängig",
+          "description": "Die damals abgehakten Einträge wieder öffnen – nur, solange sie noch so stehen."
+        },
+        "ziele": {
+          "name": "Ziele",
+          "description": "Beim Zurücknehmen: die damals abgehakten Einträge."
+        }
+      }
     }
   }
 }

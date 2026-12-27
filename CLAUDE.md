@@ -95,7 +95,22 @@
 - Unter der letzten beantworteten Rückfrage aus „Claude fragen“ steht „Antworten“ – das Feld öffnet sich genau dort
   (`fragenFormular(karte, k, auf)`), gesendet über `pebs_assistent.frage` mit `antwort_auf`; Claude sieht dabei Frage
   und Antwort davor. Erklärung zugeklappt in der Hilfe („Claude antworten (neu in 1.4)“). Abhaken durch Claude
-  (`erledigen` → `<domain>.eintrag_erledigt`, peBs Assistent ab 1.68.0) gibt diese Karte nicht mit – ohne ändert sich
-  nichts. Den Baustein in allen peBs-Karten gleich halten (Vorlage: eine aktuelle Karte, z. B. peBs Kontoauszüge).
+  (`erledigen` → `<domain>.eintrag_erledigt`, peBs Assistent ab 1.68.0) gibt diese Karte ab 1.7.0 an Anrufen mit
+  offenem Rückruf mit (siehe „Claude hakt Rückrufe ab“). Den Baustein in allen peBs-Karten gleich halten (Vorlage:
+  eine aktuelle Karte, z. B. peBs Kontoauszüge).
 - `tests/karte_test.mjs` rechnet ab 1.4.0 mit fester Uhr (eine Stunde nach dem letzten Beispielanruf) – sonst fehlte
   „Heute“ an jedem anderen Tag als dem der Beispieldaten.
+
+## Claude hakt Rückrufe ab (ab 1.7.0)
+
+- Wunsch des Nutzers (20./27.12.2026): Rückfragen und Einträge in anderen Bereichen soll Claude selbst als erledigt
+  markieren, nicht er. Dienst `eintrag_erledigt` (`kern.eintrag_erledigt`, über `async_dienst`; ziel `rueckruf:<id>`,
+  auftrag, grund, antwort, rueckgaengig, ziele → ok, text, ziele), aufgerufen nur vom peBs Assistenten
+  (`kern._eintrag_erledigen`, ab 1.68.0), wenn Claude eine Rückfrage aus „Claude fragen“ unter einem Anruf mit
+  `erledigt: true` speichert.
+- Abhaken = `logik.schliessen(r, "erledigt", …, "Claude", "Von Claude abgehakt – deine Antwort: …", von="claude",
+  auftrag=…)` und `_entfernen` (Handy-Meldungen weg); `_fertig` meldet wie sonst an die Zentrale. `erledigt_von`/
+  `erledigt_auftrag` setzt `schliessen` bei jedem Schließen neu (von Hand: leer), `wieder_oeffnen` leert sie – zurück nur,
+  solange beide passen. Nach „Rückgängig“ ist der Rückruf offen, die Meldungen kommen nicht neu.
+- Karte: die Anrufzeile (`_anrufHtml`) gibt bei offenem Rückruf `erledigen` mit; Hilfe „Claude hakt mit ab (neu in 1.7)“
+  unter „Bedienung der Karte“. Test: `test_claude_hakt_rueckruf_ab`.

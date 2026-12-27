@@ -28,6 +28,7 @@ from .const import (
     ANRUFLISTE_NACH_PAUSE,
     ASSISTENT_DOMAIN,
     DIENST_AB,
+    DIENST_EINTRAG_ERLEDIGT,
     DIENST_AKTUALISIEREN,
     DIENST_ASSISTENT_ENTSCHEIDEN,
     DIENST_ASSISTENT_OFFEN,
@@ -846,7 +847,53 @@ class FritzKern:
             return await self._assistent_entscheiden(d)
         if name == DIENST_AB:
             return await self._ab_dienst(d)
+        if name == DIENST_EINTRAG_ERLEDIGT:
+            ziele = d.get("ziele") if isinstance(d.get("ziele"), list) else []
+            return await self.eintrag_erledigt(str(d.get("ziel") or "")[:160], str(d.get("auftrag") or "")[:40],
+                                               str(d.get("grund") or "")[:500], logik.ja(d.get("rueckgaengig", False)),
+                                               [str(z)[:160] for z in ziele[:20]])
         raise ServiceValidationError(f"Unbekannter Dienst {name}")
+
+    async def eintrag_erledigt(self, ziel: str, auftrag: str = "", grund: str = "", rueckgaengig: bool = False,
+                               ziele: list[str] | None = None) -> dict[str, Any]:
+        """Für den peBs Assistenten (Dienst ``eintrag_erledigt``, ab 1.7.0): Claude hakt einen Rückruf ab, weil du in
+        der Rückfrage („Claude fragen“ unter dem Anruf) gesagt hast, dass er erledigt oder nicht nötig ist.
+        rueckgaengig: die damals abgehakten (ziele) wieder öffnen – nur, solange sie noch so stehen, wie Claude sie
+        abgehakt hat. Antwort {ok, text, ziele}."""
+        async with self._sperre:
+            erg = self._eintrag_erledigt(ziel, auftrag, grund, rueckgaengig, ziele or [ziel])
+            if erg.pop("weg", None):
+                await self._entfernen(erg.pop("r"))
+            erg.pop("r", None)
+            self._fertig()
+            return erg
+
+    def _eintrag_erledigt(self, ziel: str, auftrag: str, grund: str, rueckgaengig: bool,
+                          ziele: list[str]) -> dict[str, Any]:
+        if not ziel.startswith("rueckruf:"):
+            return {"ok": False, "ziele": [], "text": f"Diesen Eintrag gibt es in {NAME} nicht zum Abhaken."}
+        r = self._rueckruf(ziel.split(":", 1)[1])
+        wer = logik.wer_text(r) if r else "Unbekannt"
+        if rueckgaengig:
+            zurueck = []
+            for z in dict.fromkeys(ziele):
+                x = self._rueckruf(str(z).split(":", 1)[1]) if str(z).startswith("rueckruf:") else None
+                if x and x.get("status") == "erledigt" and x.get("erledigt_von") == "claude" and (
+                        not auftrag or x.get("erledigt_auftrag") == auftrag):
+                    logik.wieder_oeffnen(x)
+                    zurueck.append(z)
+            if not zurueck:
+                return {"ok": False, "ziele": [],
+                        "text": f"Der Rückruf an {wer} wurde inzwischen von Hand geändert – nichts zurückgenommen."}
+            return {"ok": True, "ziele": zurueck, "text": f"Rückruf an {wer} steht wieder offen."}
+        if r is None:
+            return {"ok": False, "ziele": [], "text": "Diesen Rückruf gibt es nicht mehr."}
+        if r.get("status") != "offen":
+            stand = logik.STATUS_TEXT.get(r.get("status") or "", r.get("status") or "")
+            return {"ok": True, "ziele": [], "text": f"Rückruf an {wer} war schon „{stand}“."}
+        text = f"Von Claude abgehakt – deine Antwort: {grund}" if grund else "Von Claude abgehakt"
+        logik.schliessen(r, "erledigt", self._jetzt(), "Claude", text[:300], von="claude", auftrag=auftrag)
+        return {"ok": True, "ziele": [ziel], "text": f"Rückruf an {wer} als erledigt markiert.", "weg": True, "r": r}
 
     async def _einstellungen(self, d: dict[str, Any]) -> dict[str, Any]:
         async with self._sperre:

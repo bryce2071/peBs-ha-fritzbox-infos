@@ -215,3 +215,27 @@ anrufbeantworter:
         number:
           min: 0
           max: 999
+
+eintrag_erledigt:
+  fields:
+    ziel:
+      required: true
+      selector:
+        text:
+    auftrag:
+      selector:
+        text:
+    grund:
+      selector:
+        text:
+          multiline: true
+    antwort:
+      selector:
+        text:
+          multiline: true
+    rueckgaengig:
+      selector:
+        boolean:
+    ziele:
+      selector:
+        object:

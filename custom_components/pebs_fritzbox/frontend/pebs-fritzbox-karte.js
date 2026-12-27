@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2689,7 +2689,7 @@ class PebsFritzKarte extends HTMLElement {
         ${regel ? `<button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(a.norm)}" data-loeschen="1"><ha-icon icon="mdi:pin-off-outline"></ha-icon><span>Regel löschen</span></button>` : ""}</div>` : "";
       unten = `<div class="mehr">${zu ? `<div class="klein">${zu.ignorieren ? "Wird nicht gemeldet" : `Meldung an ${esc(namen(zu.namen))}`} – ${esc(zu.grund)}</div>` : ""}${regeln}
         <div class="knoepfe">${a.ab_nachricht ? `<button type="button" class="knopf klein" data-aktion="ab-spielen" data-tam="${esc(a.ab_nachricht.tam)}" data-index="${esc(a.ab_nachricht.index)}" data-wer="${esc(wer)}" data-zeit="${esc(a.zeit)}"><ha-icon icon="mdi:play"></ha-icon><span>Nachricht anhören</span></button>` : ""}${a.tel ? `<a class="knopf klein ${a.ab_nachricht ? "flach" : ""}" href="${esc(a.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a><button type="button" class="knopf klein flach" data-aktion="waehlen" data-nummer="${esc(a.norm)}"><ha-icon icon="mdi:phone-dial-outline"></ha-icon><span>Über die FRITZ!Box wählen</span></button>` : ""}${offen ? `<button type="button" class="knopf klein flach" data-aktion="assistent"><ha-icon icon="mdi:arrow-right"></ha-icon><span>Rückruf im Assistenten</span></button>` : ""}</div>
-        ${PebsWeitergeben.knoepfe(this, { id: `fritz-anruf-${a.schluessel}`, titel: `${artText}: ${wer}`, text: PebsWeitergeben.text(`${this._uhr.wann(a.zeit)} Uhr`, a.anzeige && a.name ? a.anzeige : "", details.join(", "), a.dauer_min > 0 ? `${a.dauer_min} Min.` : ""), quelle: HERKUNFT, aufgabe: `Zurückrufen: ${wer}` }, { kompakt: true })}</div>`;
+        ${PebsWeitergeben.knoepfe(this, { id: `fritz-anruf-${a.schluessel}`, titel: `${artText}: ${wer}`, text: PebsWeitergeben.text(`${this._uhr.wann(a.zeit)} Uhr`, a.anzeige && a.name ? a.anzeige : "", details.join(", "), a.dauer_min > 0 ? `${a.dauer_min} Min.` : ""), quelle: HERKUNFT, aufgabe: `Zurückrufen: ${wer}`, erledigen: offen ? { domain: DOMAIN, ziel: `rueckruf:${a.rueckruf}`, was: `Rückruf an ${wer}` } : null }, { kompakt: true })}</div>`;
     }
     return `<div class="anruf f-${farbe}${auf ? " auf" : ""}">
       <button type="button" class="anruf-zeile" data-aktion="anruf-auf" data-key="${esc(a.schluessel)}">
@@ -2909,6 +2909,7 @@ class PebsFritzKarte extends HTMLElement {
       <li>Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung übernommen; nach einer langen Pause (über 12 Stunden alt) ebenso.</li>
       <li>Für Automationen: Ereignisse <code>pebs_fritzbox_anruf</code> (jeder neue Anruf) und <code>pebs_fritzbox_klingelt</code> (Anrufmonitor), Sensoren „Offene Rückrufe“ und „Letzter Anruf“, To-do-Liste „Rückrufe“.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
+      <li><b>Claude hakt mit ab (neu in 1.7):</b> Fragst du Claude unter einem Anruf mit offenem Rückruf und schreibst, dass du schon zurückgerufen hast oder kein Rückruf nötig ist, hakt Claude den Rückruf selbst ab – unter der Antwort steht, was abgehakt wurde, mit „Rückgängig“. Die Meldungen auf den Handys verschwinden wie bei „Erledigt“.</li>
       <li><b>Claude antworten (neu in 1.4):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.</li>
       <li><b>Ansicht bleibt stehen (neu in 1.3):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.</li></ul>`);
   }

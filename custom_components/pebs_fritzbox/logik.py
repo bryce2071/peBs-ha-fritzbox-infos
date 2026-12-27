@@ -701,11 +701,16 @@ def rueckruf_neu(anruf: dict[str, Any], zu: dict[str, Any], jetzt: datetime) -> 
     }
 
 
-def schliessen(r: dict[str, Any], status: str, jetzt: datetime, durch: str = "", grund: str = "") -> None:
+def schliessen(r: dict[str, Any], status: str, jetzt: datetime, durch: str = "", grund: str = "",
+               von: str = "", auftrag: str = "") -> None:
+    """von/auftrag (ab 1.7.0): „claude“ und die Kennung der Rückfrage, wenn Claude den Rückruf abgehakt hat – nur dann
+    darf „Rückgängig“ im peBs Assistenten ihn wieder öffnen."""
     r["status"] = status
     r["erledigt"] = iso(jetzt)
     r["erledigt_durch"] = durch
     r["erledigt_text"] = grund
+    r["erledigt_von"] = von
+    r["erledigt_auftrag"] = auftrag
     r["melden_ab"] = None
     r["spaeter_bis"] = None
 
@@ -715,6 +720,8 @@ def wieder_oeffnen(r: dict[str, Any]) -> None:
     r["erledigt"] = None
     r["erledigt_durch"] = ""
     r["erledigt_text"] = ""
+    r["erledigt_von"] = ""
+    r["erledigt_auftrag"] = ""
 
 
 def verarbeiten(daten: dict[str, Any], neue: list[dict[str, Any]], jetzt: datetime,

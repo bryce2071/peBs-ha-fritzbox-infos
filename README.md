@@ -84,6 +84,7 @@ Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung ü
 | `pebs_fritzbox.waehlen` | über die Wählhilfe der FRITZ!Box anrufen |
 | `pebs_fritzbox.anrufbeantworter` | Nachrichten neu lesen, löschen, als gehört/neu markieren, alle abgehörten löschen |
 | `pebs_fritzbox.assistent_offen` / `assistent_entscheiden` | für „Zu entscheiden“ im peBs Assistent |
+| `pebs_fritzbox.eintrag_erledigt` | ab 1.7.0, ruft der peBs Assistent auf: Claude hakt einen Rückruf ab, wenn du unter dem Anruf in „Claude fragen“ sagst, dass er erledigt oder nicht nötig ist (`rueckgaengig`: wieder offen) |
 
 ## Entwicklung
 
