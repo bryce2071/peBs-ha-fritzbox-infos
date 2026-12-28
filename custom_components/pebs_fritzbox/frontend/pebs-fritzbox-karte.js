@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.8.3";
+const VERSION = "1.8.4";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2999,6 +2999,7 @@ class PebsFritzKarte extends HTMLElement {
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
       <li><b>Claude hakt mit ab (neu in 1.7):</b> Fragst du Claude unter einem Anruf mit offenem Rückruf und schreibst, dass du schon zurückgerufen hast oder kein Rückruf nötig ist, hakt Claude den Rückruf selbst ab – unter der Antwort steht, was abgehakt wurde, mit „Rückgängig“. Die Meldungen auf den Handys verschwinden wie bei „Erledigt“.</li>
       <li><b>Claude antworten (neu in 1.4):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.</li>
+      <li><b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.</li>
       <li><b>Ansicht bleibt stehen (neu in 1.3):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.</li></ul>`);
   }
 
