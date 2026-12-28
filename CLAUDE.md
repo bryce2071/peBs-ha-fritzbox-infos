@@ -69,7 +69,7 @@
   kommen an.
 - Ohne ✕ bleiben Datum und Uhrzeit, Haken, Schieber und Dateiauswahl, schreibgeschützte Felder und Felder mit
   `data-pebs-x="aus"` – für Felder mit eigenem Knopf zum Leeren (hier keins).
-- In der Karte nicht eigens erklärt.
+- Erklärt zugeklappt unter „Bedienung der Karte“ (Punkt „✕ zum Leeren“, seit 1.8.4).
 
 ## peBs-Verbund (ab 1.5.0)
 
