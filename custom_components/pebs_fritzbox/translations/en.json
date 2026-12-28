@@ -259,7 +259,7 @@
         },
         "aktion": {
           "name": "Action",
-          "description": "erledigt, person:<id>, spaeter, ignorieren, sperren or wiederherstellen."
+          "description": "erledigt, person:PERSON-ID, spaeter, ignorieren, sperren or wiederherstellen."
         },
         "werte": {
           "name": "Values",

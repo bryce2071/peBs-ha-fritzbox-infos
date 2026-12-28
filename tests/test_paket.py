@@ -59,6 +59,8 @@ def test_uebersetzungen_ohne_platzhalter_und_adressen():
         t = json.loads((PAKET / "translations" / f"{sprache}.json").read_text())
         for s in texte(t):
             assert not re.findall(r"\{[^}]*\}", s), s
+            # hassfest wertet spitze Klammern als HTML (z. B. „person:<id>“) – Platzhalter in Großbuchstaben
+            assert not re.findall(r"<[^>]*>", s), s
             assert "http" not in s, s
 
 

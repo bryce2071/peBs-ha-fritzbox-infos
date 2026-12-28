@@ -15,6 +15,10 @@
 
 - `python -m pytest -q tests` (ohne Home Assistant; `tests/ha_attrappe.py` bildet die genutzten Schnittstellen nach, `tests/test_kern.py` die FRITZ!Box mit der Klasse `Box`) – schreibt dabei `tests/beispiele/ansicht.json`.
 - danach `node tests/karte_test.mjs`: zeichnet alle Reiter der Karte mit dieser Ansicht (kleines Ersatz-DOM).
+- In `translations/*.json` keine spitzen Klammern (hassfest wertet z. B. „person:<id>“ als HTML) und keine `{…}`
+  (HA liest sie als Platzhalter) – Platzhalter in Großbuchstaben schreiben, z. B. `person:PERSONEN-ID`. Der Text
+  stand so seit 1.0.0, die GitHub-Prüfung lehnt ihn aber erst seit Ende Dezember 2026 ab (rot von 1.8.1 bis 1.8.4,
+  behoben in 1.8.5); `tests/test_paket.py` prüft beides.
 
 ## Datenschutz
 
