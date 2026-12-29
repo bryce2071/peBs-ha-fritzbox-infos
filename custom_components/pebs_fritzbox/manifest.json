@@ -23,5 +23,5 @@
     "fritzconnection>=1.13.2"
   ],
   "single_config_entry": true,
-  "version": "1.8.5"
+  "version": "1.9.0"
 }

@@ -3,6 +3,7 @@ Erinnerung, Dienste, peBs Assistent, To-do-Liste, Anrufmonitor – und die Beisp
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,26 @@ class Box:
         return [{"id": "0", "name": "Telefonbuch", "kontakte": [{"name": "Oma", "nummern": ["555123"]}]},
                 {"id": "1", "name": "Arbeit B", "kontakte": [{"name": "Max Muster", "nummern": [MAX]}]}]
 
+    sperren: list[tuple[int, str, str]] = []  # Kennung, Name, Nummer
+    sperr_fehler: Exception | None = None
+
+    def sperrliste(self) -> str:
+        return "<phonebooks><phonebook>" + "".join(
+            f"<contact><person><realName>{html.escape(n)}</realName></person><telephony><number>{nr}</number></telephony>"
+            f"<uniqueid>{u}</uniqueid></contact>" for u, n, nr in Box.sperren) + "</phonebook></phonebooks>"
+
+    def sperre_setzen(self, xml: str) -> None:
+        import xml.etree.ElementTree as ET
+
+        if Box.sperr_fehler:
+            raise Box.sperr_fehler
+        k = ET.fromstring(xml)
+        uid = max([x[0] for x in Box.sperren], default=0) + 1
+        Box.sperren = [*Box.sperren, (uid, k.findtext("person/realName"), k.findtext("telephony/number"))]
+
+    def sperre_loeschen(self, uid: int) -> None:
+        Box.sperren = [x for x in Box.sperren if x[0] != uid]
+
     def info(self) -> dict[str, str]:
         return {"modell": "FRITZ!Box Beispiel", "firmware": "8.0"}
 
@@ -114,6 +135,8 @@ def nachbauten(monkeypatch: Any) -> None:
     Box.fehler = None
     Box.abrufe = []
     Box.gewaehlt = []
+    Box.sperren = []
+    Box.sperr_fehler = None
     Box.ab = ab_nachrichten_xml()
     Box.ab_aufrufe = []
     Monitor.gestartet = []
@@ -380,7 +403,48 @@ async def test_fehler_monitor_und_ansicht(hass):
 
 
 @pytest.mark.asyncio
+async def test_sperrliste_sperren_und_aufheben(hass):
+    Box.sperren = [(4, "Werbung", "0711555*")]
+    kern = await _einrichten(hass)
+    await _abruf(kern, anrufliste(), 12, 11, 0)
+    assert kern.ansicht["sperrliste"][0]["nummern"][0]["bereich"] is True
+    await _abruf(kern, anrufliste(anruf(7, 2, datum(12, 11, 40), gegen=FREMD)), 12, 11, 41)
+    rid = kern.ansicht["offen"][0]["id"]
+    offen = await _dienst(hass, "assistent_offen", {})
+    assert "box_sperren" in [a["key"] for a in offen["gruppen"][0]["eintraege"][0]["aktionen"]]
+    # Fehler der Box: nichts ändert sich
+    Box.sperr_fehler = FritzFehler("abgelehnt")
+    antwort = await _dienst(hass, "assistent_entscheiden", {"gruppe": "rueckrufe", "id": rid, "aktion": "box_sperren"})
+    assert antwort["ok"] is False and "abgelehnt" in antwort["fehler"] and kern.ansicht["offen"] and not kern.ansicht["regeln"]
+    Box.sperr_fehler = None
+    antwort = await _dienst(hass, "assistent_entscheiden", {"gruppe": "rueckrufe", "id": rid, "aktion": "box_sperren"})
+    assert antwort["ok"] and Box.sperren[-1] == (5, "Gesperrt (Home Assistant)", FREMD)
+    assert kern.ansicht["offen"] == [] and kern.ansicht["regeln"][0]["ignorieren"]
+    assert next(a for a in kern.ansicht["anrufe"] if a["norm"] == FREMD)["gesperrt"] is True
+    # Schon gesperrt: kein zweiter Eintrag; falsche Kennung: nichts gelöscht
+    erg = await _dienst(hass, "sperrliste", {"aktion": "sperren", "nummer": "+49 152 9998877"})
+    assert "schon gesperrt" in erg["text"] and len(Box.sperren) == 2
+    with pytest.raises(ha_attrappe.ServiceValidationError):
+        await _dienst(hass, "sperrliste", {"aktion": "entsperren", "nummer": FREMD, "uid": "4"})
+    assert len(Box.sperren) == 2
+    await _dienst(hass, "sperrliste", {"aktion": "entsperren", "nummer": FREMD, "uid": "5"})
+    assert [x[0] for x in Box.sperren] == [4] and kern.ansicht["regeln"] == []
+    # Eigene Nummer, ohne Vorwahl, leer: abgelehnt
+    for nummer in (FESTNETZ_A, "555123", ""):
+        with pytest.raises(ha_attrappe.ServiceValidationError):
+            await _dienst(hass, "sperrliste", {"aktion": "sperren", "nummer": nummer})
+    # Eigene Regel „nie melden“ bleibt nach dem Aufheben
+    await _dienst(hass, "regel", {"nummer": FREMD, "ignorieren": True})
+    await _dienst(hass, "sperrliste", {"aktion": "sperren", "nummer": FREMD, "name": "A & B <x>"})
+    await _dienst(hass, "sperrliste", {"aktion": "entsperren", "nummer": FREMD})
+    assert kern.ansicht["regeln"][0]["ignorieren"]
+    for k in hass.aufgaben:
+        k.close()
+    hass.aufgaben = []
+
+
 async def test_beispiel_ansicht_fuer_karte(hass):
+    Box.sperren = [(1, "Werbung", FREMD)]
     """Schreibt tests/beispiele/ansicht.json für tests/karte_test.mjs."""
     kern = await _einrichten(hass)
     await _abruf(kern, anrufliste(), 12, 8, 0)

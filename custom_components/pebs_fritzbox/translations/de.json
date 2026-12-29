@@ -37,7 +37,8 @@
         "zuordnen": "Zuordnen (Personen)",
         "spaeter": "Später erinnern",
         "sperren": "Nummer nie mehr melden",
-        "notiz": "Notiz"
+        "notiz": "Notiz",
+        "box_sperren": "In der FRITZ!Box sperren"
       }
     },
     "kanal": {
@@ -55,6 +56,13 @@
         "gelesen": "Als gehört markieren",
         "ungelesen": "Als neu markieren",
         "abgehoerte_loeschen": "Alle abgehörten löschen"
+      }
+    },
+    "sperr_aktion": {
+      "options": {
+        "aktualisieren": "Neu lesen",
+        "sperren": "Sperren",
+        "entsperren": "Sperre aufheben"
       }
     }
   },
@@ -259,7 +267,7 @@
         },
         "aktion": {
           "name": "Aktion",
-          "description": "erledigt, person:PERSONEN-ID, spaeter, ignorieren, sperren oder wiederherstellen."
+          "description": "erledigt, person:PERSONEN-ID, spaeter, ignorieren, sperren, box_sperren oder wiederherstellen."
         },
         "werte": {
           "name": "Werte",
@@ -316,6 +324,28 @@
         "ziele": {
           "name": "Ziele",
           "description": "Beim Zurücknehmen: die damals abgehakten Einträge."
+        }
+      }
+    },
+    "sperrliste": {
+      "name": "Sperrliste der FRITZ!Box",
+      "description": "Rufsperren für ankommende Anrufe neu lesen, eine Nummer sperren oder eine Sperre aufheben.",
+      "fields": {
+        "aktion": {
+          "name": "Aktion",
+          "description": "Was soll passieren?"
+        },
+        "nummer": {
+          "name": "Nummer",
+          "description": "Rufnummer mit Vorwahl (beim Sperren und Entsperren)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name des Eintrags in der FRITZ!Box (beim Sperren)."
+        },
+        "uid": {
+          "name": "Kennung",
+          "description": "Beim Entsperren: Kennung des Eintrags in der FRITZ!Box (sonst über die Nummer)."
         }
       }
     }

@@ -9,7 +9,8 @@
   - `custom_components/pebs_fritzbox/frontend/pebs-fritzbox-karte.js` (`VERSION`)
 - Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
 - Ohne neue Nummer gibt es kein Release. Tags und Releases nicht von Hand anlegen oder verschieben.
-- In Home Assistant installieren: warten, bis GitHub das Release zeigt, dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+- In Home Assistant installieren: warten, bis GitHub das Release zeigt, dann im Marketplace `update_information` und `download` für dieses Repo. Home Assistant nie selbst neu starten:
+  vor der Installation `pebs_logs_auswertung.neustart` mit `aktion: arbeite`, danach `aktion: wunsch` (Neustart-Zentrale).
 
 ## Prüfen
 
@@ -34,8 +35,8 @@
 - Anrufbeantworter: Nachrichtenliste alle 10 min und nach jedem Anruf beim AB; die Aufnahme erst beim Abspielen (`kern.async_ab_audio`, 10 min im Speicher, nie auf die Platte), dabei in der Box als gehört markiert. Ausgeliefert von `AbAufnahme` in `__init__.py` unter `/api/pebs_fritzbox/ab/<tam>/<nr>` (Anmeldung oder `auth/sign_path`). Löschen usw. über den Dienst `anrufbeantworter`. Rückrufe mit Nachricht bekommen im Assistenten `datei` + `datei_text` „Nachricht anhören“ (+ `datei_icon`). An einer echten FRITZ!Box 6660 Cable mit FRITZ!OS 8.54 geprüft (Dez 2026): Die Aufnahme kommt als WAV mit 16-Bit-PCM und 16 kHz und wird unverändert durchgereicht; die Umwandlung greift nur bei A-law/µ-law (andere Boxen). Prüfen ohne Browser: „Diagnose herunterladen“ (`aufnahme_test` mit Format, Größe, Dauer).
 - Home-Assistant-Teil: `kern.py` (Takt alle 30 s, Abruf, Stammdaten alle 6 h, Meldungen, Knöpfe der App über das Ereignis `mobile_app_notification_action` mit `PEBS_FRITZBOX|aktion|rückruf|person`, Dienste, Ansicht), `__init__.py` (Dienste, Websocket `pebs_fritzbox/daten` und `pebs_fritzbox/abonnieren`, Karte als extra_js_url), `sensor.py`, `todo.py`, `config_flow.py` (nichts einzugeben; bricht ab ohne FRITZ!Box Tools), `diagnostics.py` („Diagnose herunterladen“ über `kern.async_diagnose`: ohne Namen, Nummern, Adressen; lädt zur Probe eine schon abgehörte Aufnahme, ohne sie zu markieren).
 - Knöpfe der App-Meldung: „Zurückrufen“ als URI – Android `intent:<nummer>#Intent;action=android.intent.action.DIAL;scheme=tel;end`, iPhone `tel:` (Plattform aus dem mobile_app-Eintrag).
-- peBs Assistent: „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden` (Aufbau der Antwort siehe README des Assistenten). Hier Gruppe `rueckrufe`, Aktionen `erledigt`, `person:<id>`, `spaeter`, `ignorieren`, `sperren`, `wiederherstellen`. Ändert der Assistent das Format, hier mitziehen.
-- Karte `frontend/pebs-fritzbox-karte.js`: Reiter Anrufliste, Anrufbeantworter (Spieler mit `<audio>` und signierter Adresse), Einstellungen. Offene Rückrufe zeigt die Karte nicht – sie werden im peBs Assistent bearbeitet; der Knopf „… Rückrufe offen“ springt mit `window.pebsAssistent.oeffnen` (Ansicht „entscheiden“, Gruppe `rueckrufe`) dorthin. Aufbau: oben Hilfen, dann die Bausteine „gleich in allen peBs-Karten“ (Rückmeldung beim Speichern, animierter Aktualisieren-Knopf, ✕ zum Leeren, Markieren und kopieren, Weitergeben) – unverändert aus den anderen peBs-Karten übernehmen, wenn sie sich dort ändern –, dann die Klasse `PebsFritzKarte`. Einstellungen werden als Entwurf bearbeitet und mit einem „Speichern“ übergeben. Einstellung `link` = Ziel beim Tipp auf die Handy-Meldung; der Knopf „Rückrufe im peBs Assistent eintragen“ (nur mit Assistent) liest den Websocket `pebs_assistent/ort` (`pfad`) und setzt `<pfad>?pebs=entscheiden&pebs_ziel=pebs_fritzbox&pebs_gruppe=rueckrufe` – ändert der Assistent Websocket oder diese Parameter, hier mitziehen. Jeder Reiter endet mit zugeklappten Erklärungen (`_erkl…`) – neue Funktionen dort beschreiben.
+- peBs Assistent: „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden` (Aufbau der Antwort siehe README des Assistenten). Hier Gruppe `rueckrufe`, Aktionen `erledigt`, `person:<id>`, `spaeter`, `ignorieren`, `sperren`, `box_sperren`, `wiederherstellen`. Ändert der Assistent das Format, hier mitziehen.
+- Karte `frontend/pebs-fritzbox-karte.js`: Reiter Anrufliste, Anrufbeantworter (Spieler mit `<audio>` und signierter Adresse), Sperrliste, Einstellungen. Offene Rückrufe zeigt die Karte nicht – sie werden im peBs Assistent bearbeitet; der Knopf „… Rückrufe offen“ springt mit `window.pebsAssistent.oeffnen` (Ansicht „entscheiden“, Gruppe `rueckrufe`) dorthin. Aufbau: oben Hilfen, dann die Bausteine „gleich in allen peBs-Karten“ (Rückmeldung beim Speichern, animierter Aktualisieren-Knopf, ✕ zum Leeren, Markieren und kopieren, Weitergeben) – unverändert aus den anderen peBs-Karten übernehmen, wenn sie sich dort ändern –, dann die Klasse `PebsFritzKarte`. Einstellungen werden als Entwurf bearbeitet und mit einem „Speichern“ übergeben. Einstellung `link` = Ziel beim Tipp auf die Handy-Meldung; der Knopf „Rückrufe im peBs Assistent eintragen“ (nur mit Assistent) liest den Websocket `pebs_assistent/ort` (`pfad`) und setzt `<pfad>?pebs=entscheiden&pebs_ziel=pebs_fritzbox&pebs_gruppe=rueckrufe` – ändert der Assistent Websocket oder diese Parameter, hier mitziehen. Jeder Reiter endet mit zugeklappten Erklärungen (`_erkl…`) – neue Funktionen dort beschreiben.
 
 ## Position halten (gemeinsamer Baustein)
 
@@ -156,6 +157,20 @@
   Karte nicht mitzählt.
 - Hier: Zahl an den Reitern (`claudeJeReiter` in der Reiterleiste, ältere Fragen ohne Reiter beim ersten Reiter), an jeder Nachricht auf dem Anrufbeantworter (`fritz-ab-<key>-<zeit>`), `pebsReiter()` = `this._tab`, `set hass` zeichnet bei `claudeNeu` neu. Anrufe tragen die Zahl am Knopf „Claude fragen“ (peBs Menü-Zahlen). Hilfe: Punkt in den Erklärungen.
 - Neue Einträge mit „Claude fragen“ bekommen die Zahl ebenso, neue Bereiche die Summe ihrer Einträge.
+
+## Sperrliste der FRITZ!Box (ab 1.9.0)
+
+- Wunsch des Nutzers (29.12.2026): eine Nummer aus der Integration auf die Sperrliste der FRITZ!Box übernehmen.
+- `fritz.py`: X_AVM-DE_OnTel1 `GetCallBarringList` (→ `NewPhonebookURL`, XML wie ein Telefonbuch), `SetCallBarringEntry`
+  (`NewPhonebookEntryData` = `logik.sperre_xml`, ohne `uniqueid` = neu; fritzconnection maskiert das XML selbst),
+  `DeleteCallBarringEntryUID` (`NewPhonebookEntryUniqueID`). Nur Rufsperren für ankommende Anrufe.
+- `logik.py`: `sperrliste_lesen`, `sperre_finden` (genaue Nummer vor Bereich „…*“), `sperrbar` (mit Vorwahl, keine eigene
+  Nummer). `kern.py`: `_box_sperren` liest vorher (nichts doppelt) und nachher (Kontrolle), legt eine Regel „nie melden“
+  mit `sperrliste: True` an und schließt offene Rückrufe; `_box_entsperren` prüft Nummer und Kennung am frischen Stand
+  und nimmt nur Regeln mit `sperrliste` weg. Gelesen wird mit den Stammdaten (alle 6 h, ⟳) und nach jeder Änderung.
+- Dienst `sperrliste` (aktualisieren, sperren, entsperren); Aktion `box_sperren` bei `rueckruf` und im peBs Assistenten.
+  `sperren` heißt weiter nur „nie mehr melden“. Karte: Reiter „Sperrliste“, Knopf am aufgeklappten Anruf mit Rückfrage.
+- Prüfen ohne Browser: „Diagnose herunterladen“ (`sperrliste` mit ok, fehler, Anzahl). Tests: `test_sperrliste…`.
 
 ## Zeitgeber erst nach dem Start (ab 1.8.1, gemeinsamer Baustein)
 

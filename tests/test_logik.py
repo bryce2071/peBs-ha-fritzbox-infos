@@ -338,7 +338,7 @@ def test_assistent_gruppe():
     assert g["key"] == "rueckrufe" and len(g["eintraege"]) == 1 and g["verworfen"] == []
     e = g["eintraege"][0]
     keys = [a["key"] for a in e["aktionen"]]
-    assert keys == ["erledigt", "person:anna", "person:bert", "spaeter", "ignorieren", "sperren"]
+    assert keys == ["erledigt", "person:anna", "person:bert", "spaeter", "ignorieren", "sperren", "box_sperren"]
     assert e["datum"] == "2026-12-12" and "0152 9998877" in e["titel"] and "für Anna & Bert" in e["unter"]
     logik.schliessen(d["rueckrufe"][0], "erledigt", j + timedelta(minutes=5), "Anna")
     g = logik.assistent_gruppe(d, j, mit_verworfen=True)

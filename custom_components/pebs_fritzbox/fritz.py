@@ -128,6 +128,21 @@ class FritzZugang:
     def waehlen(self, nummer: str) -> None:
         self._aktion(VOIP, "X_AVM-DE_DialNumber", {"NewX_AVM-DE_PhoneNumber": nummer})
 
+    # ---------------------------------------------------------------- Rufsperren (ab 1.9.0)
+
+    def sperrliste(self) -> str:
+        """Rufsperren für ankommende Anrufe (XML wie ein Telefonbuch)."""
+        url = self._aktion(ONTEL, "GetCallBarringList").get("NewPhonebookURL")
+        if not url:
+            raise FritzFehler("Die FRITZ!Box liefert keine Sperrliste.")
+        return self._holen(str(url))
+
+    def sperre_setzen(self, eintrag_xml: str) -> None:
+        self._aktion(ONTEL, "SetCallBarringEntry", {"NewPhonebookEntryData": eintrag_xml})
+
+    def sperre_loeschen(self, uid: int) -> None:
+        self._aktion(ONTEL, "DeleteCallBarringEntryUID", {"NewPhonebookEntryUniqueID": int(uid)})
+
     # ---------------------------------------------------------------- Anrufbeantworter
 
     def ab_liste(self) -> str:

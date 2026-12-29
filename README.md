@@ -35,6 +35,8 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
   geholt, für den Browser in WAV umgewandelt und nicht gespeichert), als gehört oder neu markieren und **in der
   FRITZ!Box löschen** – einzeln oder alle abgehörten. Beim Anhören wird die Nachricht auch in der Box als gehört
   markiert. Bei einem Rückruf mit Nachricht gibt es „Nachricht anhören“ auch im peBs Assistent.
+- **Sperrliste** (ab 1.9.0): Nummern auf die Rufsperren der FRITZ!Box setzen und wieder freigeben – am Anruf, beim
+  Rückruf im peBs Assistent oder von Hand. Bei gesperrten Nummern klingelt es nicht mehr.
 - **peBs Assistent**: offene Rückrufe stehen dort unter „Zu entscheiden“ (Erledigt, Übernimmt …, Später, kein Rückruf
   nötig, nie mehr melden, Nachricht anhören) – über die Dienste `assistent_offen` und `assistent_entscheiden`. Dort
   werden Rückrufe bearbeitet; die Karte springt mit „… Rückrufe offen“ hin.
@@ -47,13 +49,14 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
   „immer an …“ bzw. „nie melden“ für die Nummer und bei Anrufen mit Nachricht *Nachricht anhören*.
 - **Anrufbeantworter** – Nachrichten der FRITZ!Box mit *Anhören* (Spieler oben im Reiter), *Als gehört/neu markieren*,
   *Löschen* (in der FRITZ!Box) und *Alle abgehörten löschen*.
+- **Sperrliste** – die Rufsperren für ankommende Anrufe mit *Aufheben*, dazu ein Feld zum Sperren einer Nummer.
 - **Einstellungen** – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
   festgelegte Nummern), was gemeldet wird, Erinnerung und Ruhezeit, Verbindung, zuletzt gesendete Meldungen.
 
 Offene Rückrufe zeigt die Karte nicht selbst: oben führt der Knopf „… Rückrufe offen“ in den peBs Assistent
 („Zu entscheiden“, nur die Rückrufe). Ohne den Assistenten öffnet er die Adresse aus *Einstellungen → Link*.
 
-Optionen: `tab` (`anrufe` | `ab` | `einstellungen`), `titel`. Jeder Reiter hat unten zugeklappte Erklärungen.
+Optionen: `tab` (`anrufe` | `ab` | `sperrliste` | `einstellungen`), `titel`. Jeder Reiter hat unten zugeklappte Erklärungen.
 
 ## Einrichtung
 
@@ -81,8 +84,9 @@ Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung ü
 | `pebs_fritzbox.aktualisieren` | Anrufliste (und Telefonbücher, Nummern) jetzt holen |
 | `pebs_fritzbox.daten` | alles für die Karte |
 | `pebs_fritzbox.einstellungen` | Personen, Kanäle, Zuordnung, Erinnerung, Ruhezeit (nur Administratoren) |
-| `pebs_fritzbox.rueckruf` | erledigt, ignorieren, wieder_oeffnen, uebernehmen, immer, zuordnen, spaeter, sperren, notiz |
+| `pebs_fritzbox.rueckruf` | erledigt, ignorieren, wieder_oeffnen, uebernehmen, immer, zuordnen, spaeter, sperren (nie melden), box_sperren (in der FRITZ!Box sperren), notiz |
 | `pebs_fritzbox.regel` | Nummer immer bestimmten Personen melden, nie melden oder Regel löschen |
+| `pebs_fritzbox.sperrliste` | ab 1.9.0: Rufsperren der FRITZ!Box neu lesen, Nummer sperren, Sperre aufheben |
 | `pebs_fritzbox.test` | Testmeldung an eine Person (App, WhatsApp, E-Mail) |
 | `pebs_fritzbox.waehlen` | über die Wählhilfe der FRITZ!Box anrufen |
 | `pebs_fritzbox.anrufbeantworter` | Nachrichten neu lesen, löschen, als gehört/neu markieren, alle abgehörten löschen |

@@ -35,6 +35,7 @@ from .const import (
     DIENST_EINSTELLUNGEN,
     DIENST_REGEL,
     DIENST_RUECKRUF,
+    DIENST_SPERRLISTE,
     DIENST_TEST,
     DIENST_WAEHLEN,
     DOMAIN,
@@ -75,6 +76,7 @@ def _leer() -> dict[str, Any]:
         "telefonbuecher": [],
         "tb_index": {},
         "eigene_nummern": [],
+        "sperrliste": [],
         "geraete": [],
         "basis": False,
         "basis_zeit": None,
@@ -427,12 +429,114 @@ class FritzKern:
             self._status_ok("nummern")
         except FritzFehler as err:
             self._status_fehler("nummern", str(err))
+        await self._sperrliste_holen(zugang)
         try:
             info = await self.hass.async_add_executor_job(zugang.info)
             self.status["modell"] = info.get("modell") or ""
             self.status["firmware"] = info.get("firmware") or ""
         except FritzFehler:
             pass
+
+    # ------------------------------------------------------------ Rufsperren der FRITZ!Box (ab 1.9.0)
+
+    async def _sperrliste_holen(self, zugang: FritzZugang) -> str:
+        """Sperrliste neu lesen; '' oder der Fehler (dann bleibt der alte Stand)."""
+        try:
+            xml = await self.hass.async_add_executor_job(zugang.sperrliste)
+            self.daten["sperrliste"] = logik.sperrliste_lesen(xml)
+            self._status_ok("sperrliste")
+            return ""
+        except (FritzFehler, ValueError) as err:
+            self._status_fehler("sperrliste", str(err))
+            return str(err)
+
+    async def _box_sperren(self, nummer: Any, name: str, wer: str) -> dict[str, Any]:
+        """Nummer in der FRITZ!Box sperren, nicht mehr melden und offene Rückrufe schließen (Aufrufer hält die Sperre)."""
+        jetzt = self._jetzt()
+        norm = logik.nummer_norm(nummer)
+        grund = logik.sperrbar(norm, self.daten.get("eigene_nummern") or [])
+        if grund:
+            raise ServiceValidationError(grund)
+        zugang = self.zugang or await self._zugang()
+        if zugang is None:
+            raise ServiceValidationError("Keine Verbindung zur FRITZ!Box.")
+        # Erst nachsehen: nichts doppelt anlegen
+        if fehler := await self._sperrliste_holen(zugang):
+            raise ServiceValidationError(f"Sperrliste nicht lesbar: {fehler}")
+        anzeige = logik.nummer_anzeige(norm)
+        schon = logik.sperre_finden(self.daten["sperrliste"], norm)
+        if not schon:
+            try:
+                await self.hass.async_add_executor_job(zugang.sperre_setzen, logik.sperre_xml(norm, name))
+            except FritzFehler as err:
+                raise ServiceValidationError(f"Nicht gesperrt: {err}") from err
+            if fehler := await self._sperrliste_holen(zugang):
+                raise ServiceValidationError(f"Gesperrt, aber die Sperrliste ließ sich danach nicht prüfen: {fehler}")
+            if not logik.sperre_finden(self.daten["sperrliste"], norm):
+                raise ServiceValidationError("Die FRITZ!Box hat die Nummer nicht in die Sperrliste übernommen.")
+        # Abgewiesene Anrufe dieser Nummer auch nicht melden (nur diese Regel nimmt das Entsperren wieder weg)
+        regel = logik.regel_finden(self.daten["regeln"], norm)
+        if not (regel and regel.get("ignorieren")):
+            self.daten["regeln"] = logik.regel_setzen(self.daten["regeln"], norm, None, True, name, jetzt)
+            self.daten["regeln"][0]["sperrliste"] = True
+        for r in logik.offene(self.daten["rueckrufe"]):
+            if logik.gleiche_nummer(r.get("norm"), norm):
+                logik.schliessen(r, "ignoriert", jetzt, wer, "Nummer in der FRITZ!Box gesperrt")
+                await self._entfernen(r)
+        return {"ok": True, "text": f"{anzeige} war in der FRITZ!Box schon gesperrt." if schon
+                else f"{anzeige} ist jetzt in der FRITZ!Box gesperrt."}
+
+    async def _box_entsperren(self, nummer: Any, uid: Any) -> dict[str, Any]:
+        """Eintrag der Sperrliste löschen – vorher frisch lesen und prüfen, dass es wirklich dieser ist."""
+        norm = logik.nummer_norm(nummer)
+        zugang = self.zugang or await self._zugang()
+        if zugang is None:
+            raise ServiceValidationError("Keine Verbindung zur FRITZ!Box.")
+        if fehler := await self._sperrliste_holen(zugang):
+            raise ServiceValidationError(f"Sperrliste nicht lesbar: {fehler}")
+        passend = [s for s in self.daten["sperrliste"] if any(n["norm"] == norm for n in s["nummern"])]
+        if uid not in (None, ""):
+            passend = [s for s in passend if str(s.get("uid")) == str(uid)]
+        if not norm or not passend:
+            raise ServiceValidationError("Diese Nummer steht nicht (mehr) als eigener Eintrag in der Sperrliste.")
+        eintrag = passend[0]
+        if eintrag.get("uid") is None:
+            raise ServiceValidationError("Diesen Eintrag bitte in der FRITZ!Box selbst löschen (ohne Kennung).")
+        try:
+            await self.hass.async_add_executor_job(zugang.sperre_loeschen, eintrag["uid"])
+        except FritzFehler as err:
+            raise ServiceValidationError(f"Sperre nicht aufgehoben: {err}") from err
+        await self._sperrliste_holen(zugang)
+        normen = {n["norm"] for n in eintrag["nummern"]}
+        self.daten["regeln"] = [r for r in self.daten["regeln"]
+                                if not (r.get("sperrliste") and r.get("nummer") in normen)]
+        return {"ok": True, "text": f"Sperre für {logik.nummer_anzeige(norm)} aufgehoben."}
+
+    async def _sperrliste_dienst(self, d: dict[str, Any]) -> dict[str, Any]:
+        aktion = str(d.get("aktion") or "aktualisieren")
+        async with self._sperre:
+            try:
+                if aktion == "sperren":
+                    erg = await self._box_sperren(d.get("nummer"), str(d.get("name") or ""), "Sperrliste")
+                elif aktion == "entsperren":
+                    erg = await self._box_entsperren(d.get("nummer"), d.get("uid"))
+                elif aktion == "aktualisieren":
+                    zugang = self.zugang or await self._zugang()
+                    if zugang is None:
+                        raise ServiceValidationError("Keine Verbindung zur FRITZ!Box.")
+                    if fehler := await self._sperrliste_holen(zugang):
+                        raise ServiceValidationError(fehler)
+                    erg = {"ok": True, "text": "Sperrliste neu gelesen."}
+                else:
+                    raise ServiceValidationError(f"Unbekannte Aktion „{aktion}“.")
+            finally:
+                self._fertig()
+            return {**erg, "anzahl": len(self.daten["sperrliste"])}
+
+    def _sperrliste_ansicht(self) -> list[dict[str, Any]]:
+        return [{"uid": s.get("uid"), "name": s.get("name") or "",
+                 "nummern": [{**n, "anzeige": logik.nummer_anzeige(n["norm"]) + ("…" if n.get("bereich") else "")}
+                             for n in s["nummern"]]} for s in self.daten.get("sperrliste") or []]
 
     # ------------------------------------------------------------ Anrufbeantworter
 
@@ -516,6 +620,9 @@ class FritzKern:
                        "telefonbuecher": len(self.daten.get("telefonbuecher") or []), "eigene_nummern": len(self.daten.get("eigene_nummern") or []),
                        "personen": len(e.get("personen") or []), "regeln": len(self.daten.get("regeln") or [])},
             "melden": e.get("melden"),
+            "sperrliste": {"ok": bool((self.status.get("sperrliste") or {}).get("ok")),
+                           "fehler": (self.status.get("sperrliste") or {}).get("fehler") or "",
+                           "eintraege": len(self.daten.get("sperrliste") or [])},
             "anrufbeantworter": {"tams": [{k: t.get(k) for k in ("index", "an", "anzeigen")} for t in self.ab.get("tams") or []],
                                  "nachrichten": len(nachrichten), "neu": sum(1 for n in nachrichten if n.get("neu")),
                                  "fehler": self.ab.get("fehler") or "", "format": self.ab.get("format") or "", "aufnahme_test": test},
@@ -815,6 +922,8 @@ class FritzKern:
                 logik.schliessen(r, "ignoriert", jetzt, wer, "Nummer wird nicht mehr gemeldet")
                 await self._entfernen(r)
             return {"ok": True, "text": f"{logik.wer_text(r)} wird nicht mehr gemeldet."}
+        if aktion == "box_sperren":
+            return await self._box_sperren(r.get("norm"), r.get("name") or "", wer)
         if aktion == "notiz":
             r["notiz"] = logik.text(notiz, 300)
             return {"ok": True, "text": "Notiz gespeichert."}
@@ -847,6 +956,8 @@ class FritzKern:
             return await self._assistent_entscheiden(d)
         if name == DIENST_AB:
             return await self._ab_dienst(d)
+        if name == DIENST_SPERRLISTE:
+            return await self._sperrliste_dienst(d)
         if name == DIENST_EINTRAG_ERLEDIGT:
             ziele = d.get("ziele") if isinstance(d.get("ziele"), list) else []
             return await self.eintrag_erledigt(str(d.get("ziel") or "")[:160], str(d.get("auftrag") or "")[:40],
@@ -1024,7 +1135,8 @@ class FritzKern:
         person = ""
         if aktion.startswith("person:"):
             person, aktion = aktion.split(":", 1)[1], "uebernehmen"
-        if aktion not in ("erledigt", "uebernehmen", "spaeter", "ignorieren", "sperren", "wiederherstellen"):
+        if aktion not in ("erledigt", "uebernehmen", "spaeter", "ignorieren", "sperren", "box_sperren",
+                          "wiederherstellen"):
             return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
         try:
             return await self.rueckruf_aktion(str(d.get("id") or ""), aktion, person=person, quelle="assistent")
@@ -1072,6 +1184,8 @@ class FritzKern:
                                  "url": f"{AB_URL}/{m['tam']}/{m['index']}"} if m else None,
                 "art_text": logik.ARTEN.get(a.get("art") or "", ""),
                 "nummer_art": logik.NUMMER_ARTEN.get(logik.nummer_art(norm), ""), "tel": logik.tel_link(norm),
+                "gesperrt": bool(logik.sperre_finden(self.daten.get("sperrliste") or [], norm)),
+                "sperrbar": not logik.sperrbar(norm, self.daten.get("eigene_nummern") or []),
                 "zuordnung": zu, "rueckruf": rueckrufe.get(a.get("schluessel") or ""),
                 "telefonbuch": [tb_namen.get(b, f"Telefonbuch {b}") for b, _ in tb]}
 
@@ -1164,6 +1278,7 @@ class FritzKern:
                           "modell": self.status.get("modell"), "firmware": self.status.get("firmware")},
                 "telefonbuch": self.status.get("telefonbuch") or {},
                 "nummern": self.status.get("nummern") or {},
+                "sperrliste": self.status.get("sperrliste") or {},
                 "monitor": {"an": bool(e.get("monitor")), **self.monitor_stand},
                 "letzter_abruf": d.get("letzter_abruf"),
                 "naechster_abruf": logik.iso(self._naechster_abruf),
@@ -1178,6 +1293,7 @@ class FritzKern:
                         "verpasst_heute": sum(1 for a in anrufe if (a.get("zeit") or "")[:10] == heute
                                               and a.get("art") in logik.MELDE_ARTEN)},
             "einstellungen": e,
+            "sperrliste": self._sperrliste_ansicht(),
             "regeln": [self._regel_ansicht(r) for r in d["regeln"]],
             "personen_ha": self._personen_ha(),
             "app_dienste": self._app_dienste(),

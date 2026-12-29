@@ -7,17 +7,18 @@
  * zuletzt gesendete Meldungen). Offene Rückrufe stehen im peBs Assistent unter „Zu entscheiden“ – oben springt ein
  * Knopf dorthin (window.pebsAssistent.oeffnen). Oben auch „Es klingelt“ (Anrufmonitor) und der Stand der FRITZ!Box.
  * Daten über den Websocket-Befehl pebs_fritzbox/daten, Änderungen über pebs_fritzbox/abonnieren, Aktionen über die
- * Dienste aktualisieren, regel, einstellungen, test, waehlen und anrufbeantworter; Aufnahmen über
+ * Dienste aktualisieren, regel, sperrliste, einstellungen, test, waehlen und anrufbeantworter; Aufnahmen über
  * /api/pebs_fritzbox/ab/<tam>/<nachricht> (signiert mit auth/sign_path). Jeder Reiter hat unten zugeklappte
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.8.5";
+const VERSION = "1.9.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
   ["anrufe", "Anrufliste", "mdi:phone-log"],
   ["ab", "Anrufbeantworter", "mdi:voicemail"],
+  ["sperrliste", "Sperrliste", "mdi:phone-lock"],
   ["einstellungen", "Einstellungen", "mdi:cog-outline"],
 ];
 const ART = {
@@ -2456,6 +2457,9 @@ class PebsFritzKarte extends HTMLElement {
     this._auf = new Set(); // aufgeklappte Anrufe
     this._spieler = null; // {tam, index, wer, zeit, url, fehler}
     this._abFrage = null; // „In der FRITZ!Box löschen?“ (Schlüssel oder "alle")
+    this._sperrFrage = null; // „In der FRITZ!Box sperren / Sperre aufheben?“ (Kennung der Stelle)
+    this._sperrNr = ""; // Reiter Sperrliste: neue Nummer
+    this._sperrName = "";
     this._entwurf = null; // Einstellungen in Arbeit
     this._geaendert = false;
     this._neuePerson = "";
@@ -2617,6 +2621,7 @@ class PebsFritzKarte extends HTMLElement {
   _inhalt() {
     switch (this._tab) {
       case "ab": return this._tabAb();
+      case "sperrliste": return this._tabSperrliste();
       case "einstellungen": return this._tabEinstellungen();
       default: return this._tabAnrufe();
     }
@@ -2772,7 +2777,7 @@ class PebsFritzKarte extends HTMLElement {
       const regel = a.anzeige ? (this._d?.regeln || []).find((r) => r.nummer === a.norm) : null;
       const regeln = a.anzeige && a.art !== "ausgehend" ? `<div class="mehr-zeile"><span class="mehr-titel">Diese Nummer</span>${personen.map((p) => `<button type="button" class="knopf klein ${regel && !regel.ignorieren && regel.personen?.length === 1 && regel.personen[0] === p.id ? "" : "flach"}" data-aktion="regel" data-nummer="${esc(a.norm)}" data-name="${esc(a.name || "")}" data-person="${esc(p.id)}"><ha-icon icon="mdi:pin-outline"></ha-icon><span>immer an ${esc(p.name)}</span></button>`).join("")}
         <button type="button" class="knopf klein ${regel?.ignorieren ? "" : "flach"}" data-aktion="regel" data-nummer="${esc(a.norm)}" data-name="${esc(a.name || "")}" data-ignorieren="1"><ha-icon icon="mdi:phone-cancel"></ha-icon><span>nie melden</span></button>
-        ${regel ? `<button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(a.norm)}" data-loeschen="1"><ha-icon icon="mdi:pin-off-outline"></ha-icon><span>Regel löschen</span></button>` : ""}</div>` : "";
+        ${regel ? `<button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(a.norm)}" data-loeschen="1"><ha-icon icon="mdi:pin-off-outline"></ha-icon><span>Regel löschen</span></button>` : ""}</div>${this._sperrZeile(a)}` : "";
       unten = `<div class="mehr">${zu ? `<div class="klein">${zu.ignorieren ? "Wird nicht gemeldet" : `Meldung an ${esc(namen(zu.namen))}`} – ${esc(zu.grund)}</div>` : ""}${regeln}
         <div class="knoepfe">${a.ab_nachricht ? `<button type="button" class="knopf klein" data-aktion="ab-spielen" data-tam="${esc(a.ab_nachricht.tam)}" data-index="${esc(a.ab_nachricht.index)}" data-wer="${esc(wer)}" data-zeit="${esc(a.zeit)}"><ha-icon icon="mdi:play"></ha-icon><span>Nachricht anhören</span></button>` : ""}${a.tel ? `<a class="knopf klein ${a.ab_nachricht ? "flach" : ""}" href="${esc(a.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a><button type="button" class="knopf klein flach" data-aktion="waehlen" data-nummer="${esc(a.norm)}"><ha-icon icon="mdi:phone-dial-outline"></ha-icon><span>Über die FRITZ!Box wählen</span></button>` : ""}${offen ? `<button type="button" class="knopf klein flach" data-aktion="assistent"><ha-icon icon="mdi:arrow-right"></ha-icon><span>Rückruf im Assistenten</span></button>` : ""}</div>
         ${PebsWeitergeben.knoepfe(this, { id: `fritz-anruf-${a.schluessel}`, titel: `${artText}: ${wer}`, text: PebsWeitergeben.text(`${this._uhr.wann(a.zeit)} Uhr`, a.anzeige && a.name ? a.anzeige : "", details.join(", "), a.dauer_min > 0 ? `${a.dauer_min} Min.` : ""), quelle: HERKUNFT, aufgabe: `Zurückrufen: ${wer}`, erledigen: offen ? { domain: DOMAIN, ziel: `rueckruf:${a.rueckruf}`, was: `Rückruf an ${wer}` } : null }, { kompakt: true })}</div>`;
@@ -2782,6 +2787,7 @@ class PebsFritzKarte extends HTMLElement {
         <ha-icon class="a-icon" icon="${icon}" title="${esc(artText)}"></ha-icon>
         <span class="a-text"><span class="a-wer">${esc(wer)}${a.name && a.anzeige ? ` <span class="nummer">${esc(a.anzeige)}</span>` : ""}</span>
         <span class="a-unter">${esc([artText, ...details].join(" · "))}</span>
+        ${a.gesperrt ? `<span class="a-fuer"><span class="chip"><ha-icon icon="mdi:phone-lock"></ha-icon>in der FRITZ!Box gesperrt</span></span>` : ""}
         ${zu && !zu.ignorieren && ["verpasst", "ab", "abgewiesen"].includes(a.art) ? `<span class="a-fuer">→ ${esc(namen(zu.namen))}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : a.rueckruf ? ` <span class="chip gut">erledigt</span>` : ""}${a.ab_nachricht ? ` <span class="chip${a.ab_nachricht.neu ? " warnung" : ""}"><ha-icon icon="mdi:voicemail"></ha-icon>${a.ab_nachricht.neu ? "neue Nachricht" : "Nachricht"}</span>` : ""}</span>` : ""}
         ${zu?.ignorieren ? `<span class="a-fuer"><span class="chip">wird nicht gemeldet</span></span>` : ""}</span>
         <span class="a-zeit">${esc(rechts)}</span>
@@ -2794,9 +2800,50 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Zuletzt aktualisiert (neu in 1.6):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.</li>
       <li>Alle Anrufe der letzten 14 Tage aus der FRITZ!Box: verpasst (rot), beim Anrufbeantworter (orange), angenommen (grün), ausgehend (blau), abgewiesen (grau). Interne Gespräche zwischen den Telefonen fehlen.</li>
       <li>Bei eingehenden Anrufen steht, wer die Meldung bekommt bzw. bekommen würde – angetippt auch, warum.</li>
-      <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung) oder die Regel wieder löschen. Festgelegte Nummern stehen auch in den Einstellungen.</li>
+      <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung; es klingelt trotzdem), <b>In der FRITZ!Box sperren</b> (neu in 1.9: es klingelt nicht mehr, siehe Reiter „Sperrliste“) oder die Regel wieder löschen. Festgelegte Nummern stehen auch in den Einstellungen.</li>
       <li>Die Suche findet Namen, Nummern (auch Teile) und Telefone.</li>
       <li><b>Aufgaben und Fragen schließen sich mit (peBs-Verbund, neu in 1.5):</b> Hast du an einem Anruf „Als Aufgabe“ („Zurückrufen: …“) oder „Claude fragen“ genutzt, hakt peBs Familienaufgaben die Aufgabe ab und die Claude-Frage wird abgelegt, sobald der Rückruf erledigt ist – auch wenn er sich von selbst erledigt (zurückgerufen oder wieder angerufen und rangegangen) oder „Kein Rückruf nötig“ war. Wird er wieder offen, geht auch die Aufgabe wieder auf. Im peBs Assistenten steht unter dem Rückruf zugeklappt „Dazu in anderen Integrationen“ mit Aufgabe und Frage.</li></ul>`);
+  }
+
+  // ------------------------------------------------------------ Sperrliste der FRITZ!Box (ab 1.9.0)
+
+  /* Beim aufgeklappten Anruf: sperren (mit Rückfrage) oder Hinweis, dass die Nummer gesperrt ist */
+  _sperrZeile(a) {
+    if (a.gesperrt) return `<div class="mehr-zeile"><span class="mehr-titel">FRITZ!Box</span><span class="klein">Diese Nummer ist gesperrt.</span><button type="button" class="knopf klein flach" data-aktion="tab" data-tab="sperrliste"><ha-icon icon="mdi:phone-lock"></ha-icon><span>Zur Sperrliste</span></button></div>`;
+    if (!a.sperrbar) return "";
+    const key = `anruf:${a.schluessel}`;
+    if (this._sperrFrage === key) {
+      const kontakt = (a.telefonbuch || []).length ? ` <b>Achtung:</b> Die Nummer steht im Telefonbuch „${esc(a.telefonbuch.join("“, „"))}“.` : "";
+      return `<div class="frage"><b>${esc(a.anzeige)} in der FRITZ!Box sperren?</b> <small>Dann klingelt es bei dieser Nummer nicht mehr, und sie wird nicht mehr gemeldet.${kontakt}</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="box-sperren" data-nummer="${esc(a.norm)}" data-name="${esc(a.name || "")}"><ha-icon icon="mdi:phone-lock"></ha-icon><span>Sperren</span></button><button type="button" class="knopf klein flach" data-aktion="box-nein">Abbrechen</button></div></div>`;
+    }
+    return `<div class="mehr-zeile"><span class="mehr-titel">FRITZ!Box</span><button type="button" class="knopf klein flach" data-aktion="box-frage" data-key="${esc(key)}"><ha-icon icon="mdi:phone-lock"></ha-icon><span>In der FRITZ!Box sperren</span></button></div>`;
+  }
+
+  _tabSperrliste() {
+    const liste = this._d?.sperrliste || [];
+    const s = this._d?.status?.sperrliste || {};
+    const fehler = s.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>Die Sperrliste ließ sich nicht lesen.</b><div>${esc(s.fehler)}</div></div></div>` : "";
+    const neu = `<h4><ha-icon icon="mdi:phone-plus-outline"></ha-icon>Nummer sperren</h4><div class="pk-neu"><input class="feld" type="tel" data-feld="sperr-nr" value="${esc(this._sperrNr)}" placeholder="Nummer mit Vorwahl" autocomplete="off"><input class="feld" type="text" data-feld="sperr-name" value="${esc(this._sperrName)}" placeholder="Name (freiwillig)" autocomplete="off"><button type="button" class="knopf klein" data-aktion="box-sperren" data-feldwert="1"><ha-icon icon="mdi:phone-lock"></ha-icon><span>Sperren</span></button></div>`;
+    const zeilen = liste.map((x) => {
+      const key = `liste:${x.uid}`;
+      const nummern = (x.nummern || []).map((n) => esc(n.anzeige)).join(", ");
+      const frage = this._sperrFrage === key ? `<div class="frage"><b>Sperre für ${nummern} aufheben?</b> <small>Dann klingelt es bei ${(x.nummern || []).length > 1 ? "diesen Nummern" : "dieser Nummer"} wieder.</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="box-auf" data-nummer="${esc(x.nummern?.[0]?.norm || "")}" data-uid="${esc(x.uid)}"><span>Sperre aufheben</span></button><button type="button" class="knopf klein flach" data-aktion="box-nein">Abbrechen</button></div></div>` : "";
+      const knopf = x.uid === null || x.uid === undefined || frage ? "" : `<button type="button" class="knopf klein flach" data-aktion="box-frage" data-key="${esc(key)}"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon><span>Aufheben</span></button>`;
+      return `<tr><td>${nummern}${x.name ? `<br><small>${esc(x.name)}</small>` : ""}${frage}</td><td>${knopf}</td></tr>`;
+    }).join("");
+    const tab = liste.length ? `<h4><ha-icon icon="mdi:phone-lock"></ha-icon>Gesperrt <small>(${liste.length})</small></h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${zeilen}</tbody></table></div>` : s.ok ? this._leer("mdi:phone-check", "In der FRITZ!Box ist keine Nummer gesperrt.") : fehler ? "" : this._leer("mdi:progress-clock", "Sperrliste noch nicht gelesen.");
+    return [["sperrfehler", fehler], ["sperrneu", neu], ["sperrliste", tab], ["erkl", this._erklSperrliste()]];
+  }
+
+  _erklSperrliste() {
+    return this._erkl("sp-wie", "So funktioniert die Sperrliste (neu in 1.9)", `<ul>
+      <li>Hier stehen die <b>Rufsperren für ankommende Anrufe</b> der FRITZ!Box – dieselben wie dort unter Telefonie → Rufbehandlung → Rufsperren. Bei gesperrten Nummern klingelt kein Telefon mehr.</li>
+      <li><b>Sperren</b> geht an drei Stellen: in der Anrufliste (Anruf antippen → „In der FRITZ!Box sperren“), im Persönlichen Assistenten beim offenen Rückruf und hier mit dem Nummernfeld.</li>
+      <li>Beim Sperren wird ein offener Rückruf dieser Nummer geschlossen, und sie wird auch als abgewiesener Anruf nicht mehr gemeldet. Hast du nur <b>nie melden</b> gewählt, klingelt es weiter – es kommt nur keine Meldung.</li>
+      <li><b>Aufheben</b> löscht den Eintrag in der FRITZ!Box. Danach klingelt es wieder, und die Nummer wird wieder gemeldet – außer du hattest vorher selbst „nie melden“ gewählt.</li>
+      <li>Eine Nummer mit … am Ende sperrt alles, was so anfängt. Solche Bereiche, ganze Telefonbücher und anonyme Anrufer sperrst du in der FRITZ!Box selbst.</li>
+      <li>Werbeanrufer wechseln oft die letzten Ziffern – dann klingelt es trotz Sperre mit der nächsten Nummer.</li>
+      <li>Die Liste wird alle sechs Stunden, nach jeder Änderung hier und mit ⟳ oben neu gelesen.</li></ul>`);
   }
 
   // ------------------------------------------------------------ Reiter Anrufbeantworter
@@ -2970,7 +3017,7 @@ class PebsFritzKarte extends HTMLElement {
     const zeile = (titel, x) => `<tr><td>${titel}</td><td>${x?.fehler ? `<span class="rot">✗ ${esc(x.fehler)}</span>` : x?.ok ? `<span class="gruen">✓</span> <small>${esc(this._uhr.vor(x.ok))}</small>` : `<small>noch nicht gelesen</small>`}</td></tr>`;
     return `<h4><ha-icon icon="mdi:router-wireless"></ha-icon>Stand</h4><div class="tabelle-rahmen"><table class="tbl"><tbody>
       <tr><td>FRITZ!Box</td><td>${esc([f.modell, f.firmware ? `FRITZ!OS ${f.firmware}` : "", f.host].filter(Boolean).join(" · ") || "–")}${f.eintrag ? `<br><small>Zugang von FRITZ!Box Tools „${esc(f.eintrag)}“</small>` : ""}</td></tr>
-      ${zeile("Anrufliste", f)}${zeile("Telefonbücher", s.telefonbuch)}${zeile("Eigene Nummern", s.nummern)}
+      ${zeile("Anrufliste", f)}${zeile("Telefonbücher", s.telefonbuch)}${zeile("Eigene Nummern", s.nummern)}${zeile("Sperrliste", s.sperrliste)}
       <tr><td>Nächster Abruf</td><td><small>${esc(s.naechster_abruf ? `${this._uhr.uhrzeit(s.naechster_abruf)} Uhr` : "–")}</small></td></tr>
       </tbody></table></div><div class="stand">peBs FRITZ!Box-Infos ${VERSION}</div>`;
   }
@@ -3091,6 +3138,22 @@ class PebsFritzKarte extends HTMLElement {
       }, { laeuft: "Wird gewählt …", ok: "✓ FRITZ!Box wählt", fehler: "✗ Nicht gewählt" });
       return;
     }
+    if (a === "box-frage") { this._sperrFrage = el.dataset.key; this._render(); return; }
+    if (a === "box-nein") { this._sperrFrage = null; this._render(); return; }
+    if (a === "box-sperren" || a === "box-auf") {
+      const feld = !!el.dataset.feldwert;
+      const daten = a === "box-auf" ? { aktion: "entsperren", nummer: el.dataset.nummer, uid: el.dataset.uid }
+        : { aktion: "sperren", nummer: feld ? this._sperrNr.trim() : el.dataset.nummer, name: feld ? this._sperrName.trim() : el.dataset.name || "" };
+      if (!daten.nummer) { PebsWeitergeben.meldung(this, el, "Bitte eine Nummer eintragen", false); return; }
+      this._sp.speichern(el, async () => {
+        const r = await this._dienst("sperrliste", daten);
+        this._sperrFrage = null;
+        if (feld) { this._sperrNr = ""; this._sperrName = ""; }
+        await this._laden();
+        return r?.ok === false ? (r.text || "Nicht gelungen") : true;
+      }, a === "box-auf" ? { laeuft: "Wird aufgehoben …", ok: "✓ Aufgehoben", fehler: "✗ Nicht aufgehoben" } : { laeuft: "Wird gesperrt …", ok: "✓ Gesperrt", fehler: "✗ Nicht gesperrt" });
+      return;
+    }
     if (a === "regel") {
       const daten = { nummer: el.dataset.nummer, name: el.dataset.name || "" };
       if (el.dataset.ignorieren) daten.ignorieren = true;
@@ -3176,6 +3239,8 @@ class PebsFritzKarte extends HTMLElement {
     const el = e.target;
     if (!(el instanceof HTMLElement)) return;
     if (el.dataset.feld === "suche") { this._suche = el.value; this._anzahl = 80; this._teilNeu("liste", this._anrufListe()); return; }
+    if (el.dataset.feld === "sperr-nr") { this._sperrNr = el.value; return; }
+    if (el.dataset.feld === "sperr-name") { this._sperrName = el.value; return; }
     if (el.dataset.feld === "neue-person") { this._neuePerson = el.value; return; }
     if (el.dataset.aktion === "app-wahl") return; // über click
     const pfad = el.dataset.e;

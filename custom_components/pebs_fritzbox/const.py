@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_fritzbox"
 NAME = "peBs FRITZ!Box-Infos"
-VERSION = "1.8.5"
+VERSION = "1.9.0"
 
 SPEICHER_SCHLUESSEL = "pebs_fritzbox.daten"
 SPEICHER_VERSION = 1
@@ -34,6 +34,7 @@ DIENST_ASSISTENT_OFFEN = "assistent_offen"
 DIENST_ASSISTENT_ENTSCHEIDEN = "assistent_entscheiden"
 DIENST_AB = "anrufbeantworter"
 DIENST_EINTRAG_ERLEDIGT = "eintrag_erledigt"  # ab 1.7.0: Claude hakt einen Rückruf ab (ruft der Assistent auf)
+DIENST_SPERRLISTE = "sperrliste"  # ab 1.9.0: Rufsperren der FRITZ!Box lesen, sperren, entsperren
 NUR_ANTWORT = {DIENST_DATEN, DIENST_ASSISTENT_OFFEN}
 NUR_ADMIN = {DIENST_EINSTELLUNGEN, DIENST_TEST}
 

@@ -130,6 +130,16 @@ karte._spieler = null;
 karte._abFrage = "alle";
 pruefen("ab", ["abgehörte Nachricht in der FRITZ!Box löschen?"]);
 karte._abFrage = null;
+karte._auf.add(ansicht.anrufe.find((x) => x.gesperrt).schluessel);
+const sperrbar = ansicht.anrufe.find((x) => x.sperrbar && !x.gesperrt && x.art !== "ausgehend");
+karte._auf.add(sperrbar.schluessel);
+pruefen("anrufe", ["In der FRITZ!Box sperren", "in der FRITZ!Box gesperrt", "Zur Sperrliste"]);
+karte._sperrFrage = `anruf:${sperrbar.schluessel}`;
+pruefen("anrufe", ["in der FRITZ!Box sperren?", "Abbrechen"]);
+pruefen("sperrliste", ["Nummer sperren", "0152 9998877", "Werbung", "Aufheben", "So funktioniert die Sperrliste"]);
+karte._sperrFrage = `liste:${ansicht.sperrliste[0].uid}`;
+pruefen("sperrliste", ["Sperre für 0152 9998877 aufheben?"]);
+karte._sperrFrage = null;
 pruefen("einstellungen", ["Wer bekommt Meldungen?", "AnnasHandy", "★", "WhatsApp", "E-Mail", "Eigene Rufnummern", "Arbeit B", "Mobilteil Anna", "Festgelegte Nummern", "nie melden", "Erinnern nach", "Ruhezeit", "Anrufmonitor", "anna@example.org", "Zuletzt gesendet", "Speichern", "#96*5*", "Rückrufe im peBs Assistent eintragen"]);
 // Einstellungen bearbeiten
 karte._setzeEnt("ruhe_von", "21:30");
@@ -162,7 +172,7 @@ const leer = new Karte();
 leer.setConfig({ tab: "anrufe" });
 leer._hass = hass; leer._uhr = karte._uhr;
 leer._d = { ...ansicht, offen: [], erledigt: [], anrufe: [], regeln: [], protokoll: [], eigene_nummern: [], telefonbuecher: [], geraete: [], klingelt: null, ab: { tams: [], nachrichten: [], neu: 0, fehler: "Nachrichtenliste nicht lesbar" }, einstellungen: { ...ansicht.einstellungen, personen: [] }, status: { fritz: { fehler: "FRITZ!Box nicht erreichbar" }, monitor: { an: true, verbunden: false, fehler: "Anrufmonitor der FRITZ!Box ist aus" } }, zaehler: { offen: 0, heute: 0, verpasst_heute: 0 } };
-for (const tab of ["anrufe", "ab", "einstellungen"]) {
+for (const tab of ["anrufe", "ab", "sperrliste", "einstellungen"]) {
   leer._tab = tab;
   const t = html(leer._inhalt());
   assert.ok(!t.includes("undefined"), `leer ${tab}`);

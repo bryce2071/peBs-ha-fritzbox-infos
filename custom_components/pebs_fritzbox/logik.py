@@ -347,6 +347,66 @@ def im_telefonbuch(index: dict[str, list[list[str]]], nummer: Any) -> list[list[
     return []
 
 
+# ---------------------------------------------------------------- Rufsperren der FRITZ!Box (ab 1.9.0)
+
+
+def sperrliste_lesen(xml_text: str) -> list[dict[str, Any]]:
+    """Sperrliste (XML wie ein Telefonbuch) → [{uid, name, nummern: [{norm, bereich}]}]. „…*“ sperrt einen Bereich."""
+    wurzel = _xml(xml_text)
+    if wurzel is None:
+        raise ValueError("Die Sperrliste der FRITZ!Box ist nicht lesbar.")
+    aus = []
+    for k in wurzel.iter("contact"):
+        p = k.find("person")
+        nummern: list[dict[str, Any]] = []
+        for n in k.iter("number"):
+            roh = str(n.text or "").strip()
+            x = {"norm": nummer_norm(roh), "bereich": roh.endswith("*")}
+            if x["norm"] and x not in nummern:
+                nummern.append(x)
+        if nummern:
+            uid = _t(k, "uniqueid")
+            aus.append({"uid": int(uid) if uid.isdigit() else None,
+                        "name": text(_t(p, "realName") if p is not None else "", 80), "nummern": nummern})
+    return aus
+
+
+def sperre_finden(liste: list[dict[str, Any]], nummer: Any) -> dict[str, Any] | None:
+    """Eintrag der Sperrliste, der diese Nummer sperrt – die genaue Nummer vor einem Bereich."""
+    norm = nummer_norm(nummer)
+    if not norm:
+        return None
+    bereich = None
+    for s in liste:
+        for n in s.get("nummern") or []:
+            if n["norm"] == norm and not n.get("bereich"):
+                return s
+            if n.get("bereich") and norm.startswith(n["norm"]):
+                bereich = bereich or s
+    return bereich
+
+
+def sperrbar(nummer: Any, eigene: list[dict[str, Any]]) -> str:
+    """'' wenn die Nummer gesperrt werden darf, sonst der Grund."""
+    norm = nummer_norm(nummer)
+    if not norm:
+        return "Ohne Rufnummer lässt sich nichts sperren."
+    if not norm.startswith("0") or len(norm) < 7:
+        return "Bitte die ganze Nummer mit Vorwahl angeben."
+    if any(gleiche_nummer(norm, n.get("nummer")) for n in eigene):
+        return "Das ist eine eigene Rufnummer."
+    return ""
+
+
+def sperre_xml(nummer: Any, name: Any) -> str:
+    """Neuer Eintrag für SetCallBarringEntry (ohne uniqueid – die vergibt die FRITZ!Box)."""
+    k = ET.Element("contact")
+    ET.SubElement(k, "category").text = "0"
+    ET.SubElement(ET.SubElement(k, "person"), "realName").text = text(name, 60) or "Gesperrt (Home Assistant)"
+    ET.SubElement(ET.SubElement(k, "telephony"), "number", {"type": "home", "prio": "1", "id": "0"}).text = nummer_norm(nummer)
+    return ET.tostring(k, encoding="unicode")
+
+
 def eigene_nummern_lesen(xml_text: str) -> list[dict[str, Any]]:
     """Antwort von X_VoIP1 X_AVM-DE_GetNumbers → eigene Rufnummern."""
     wurzel = _xml(xml_text)
@@ -1141,6 +1201,12 @@ def assistent_gruppe(daten: dict[str, Any], jetzt: datetime, mit_verworfen: bool
                 {"key": "sperren", "name": "Nummer nie mehr melden", "icon": "mdi:phone-cancel",
                  "frage": f"{wer_text(r)} künftig nie mehr melden? (In den Einstellungen wieder zu löschen)"},
             ]
+            if not sperrbar(r.get("norm"), daten.get("eigene_nummern") or []) and not sperre_finden(
+                    daten.get("sperrliste") or [], r.get("norm")):
+                aktionen.append({
+                    "key": "box_sperren", "name": "In der FRITZ!Box sperren", "icon": "mdi:phone-lock",
+                    "frage": f"{wer_text(r)} auf die Sperrliste der FRITZ!Box setzen? Dann klingelt es bei dieser "
+                             "Nummer nicht mehr. (In der Karte unter „Sperrliste“ wieder aufzuheben)"})
         return {
             "id": r["id"],
             "datum": (r.get("letzte") or "")[:10],

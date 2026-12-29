@@ -37,7 +37,8 @@
         "zuordnen": "Assign (people)",
         "spaeter": "Remind later",
         "sperren": "Never report this number",
-        "notiz": "Note"
+        "notiz": "Note",
+        "box_sperren": "Block on the FRITZ!Box"
       }
     },
     "kanal": {
@@ -55,6 +56,13 @@
         "gelesen": "Mark as heard",
         "ungelesen": "Mark as new",
         "abgehoerte_loeschen": "Delete all heard ones"
+      }
+    },
+    "sperr_aktion": {
+      "options": {
+        "aktualisieren": "Re-read",
+        "sperren": "Block",
+        "entsperren": "Remove block"
       }
     }
   },
@@ -259,7 +267,7 @@
         },
         "aktion": {
           "name": "Action",
-          "description": "erledigt, person:PERSON-ID, spaeter, ignorieren, sperren or wiederherstellen."
+          "description": "erledigt, person:PERSON-ID, spaeter, ignorieren, sperren, box_sperren or wiederherstellen."
         },
         "werte": {
           "name": "Values",
@@ -316,6 +324,28 @@
         "ziele": {
           "name": "Targets",
           "description": "When undoing: the entries ticked off back then."
+        }
+      }
+    },
+    "sperrliste": {
+      "name": "FRITZ!Box block list",
+      "description": "Re-read the call blocks for incoming calls, block a number or remove a block.",
+      "fields": {
+        "aktion": {
+          "name": "Action",
+          "description": "What should happen?"
+        },
+        "nummer": {
+          "name": "Number",
+          "description": "Phone number with area code (for blocking and unblocking)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the entry on the FRITZ!Box (for blocking)."
+        },
+        "uid": {
+          "name": "ID",
+          "description": "For unblocking: ID of the entry on the FRITZ!Box (otherwise by number)."
         }
       }
     }
