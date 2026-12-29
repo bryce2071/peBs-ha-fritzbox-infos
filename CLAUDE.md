@@ -170,6 +170,8 @@
   und nimmt nur Regeln mit `sperrliste` weg. Gelesen wird mit den Stammdaten (alle 6 h, ⟳) und nach jeder Änderung.
 - Dienst `sperrliste` (aktualisieren, sperren, entsperren); Aktion `box_sperren` bei `rueckruf` und im peBs Assistenten.
   `sperren` heißt weiter nur „nie mehr melden“. Karte: Reiter „Sperrliste“, Knopf am aufgeklappten Anruf mit Rückfrage.
+- Stand 29.12.2026: an einer echten FRITZ!Box noch nicht erprobt (nur mit dem Nachbau `Box`). Offen: Reicht das Recht des
+  Benutzers aus FRITZ!Box Tools zum Sperren, und wie liefert die Box Bereiche in der Liste? Ergebnis hier nachtragen.
 - Prüfen ohne Browser: „Diagnose herunterladen“ (`sperrliste` mit ok, fehler, Anzahl). Tests: `test_sperrliste…`.
 
 ## Zeitgeber erst nach dem Start (ab 1.8.1, gemeinsamer Baustein)
