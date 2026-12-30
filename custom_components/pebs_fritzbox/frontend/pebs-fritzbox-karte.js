@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.13.0";
+const VERSION = "1.13.1";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -3178,10 +3178,10 @@ class PebsFritzKarte extends HTMLElement {
     const tG = geraete.length ? geraete.map((g) => zeile(esc(g), "", "geraete", g, (e.geraete || {})[g])).join("") : `<tr><td colspan="2"><small>Erscheinen, sobald darauf telefoniert wurde.</small></td></tr>`;
     const regeln = (d.regeln || []).map((r) => `<tr><td>${esc(r.anzeige)}${r.name ? `<br><small>${esc(r.name)}</small>` : ""}</td><td>${r.ignorieren ? `<span class="chip">nie melden</span>` : `immer an ${esc(namen(r.personen_namen))}`}</td><td><button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(r.nummer)}" data-loeschen="1" title="Regel löschen"><ha-icon icon="mdi:delete-outline"></ha-icon></button></td></tr>`).join("");
     return `<h4><ha-icon icon="mdi:sitemap-outline"></ha-icon>Zuordnung <small>– wem gehört was? Ohne Auswahl gilt es für alle.</small></h4>
-      <div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Eigene Rufnummern</th><th>gehört</th></tr></thead><tbody>${tN}</tbody></table></div>
-      <div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Telefonbücher der FRITZ!Box</th><th>Kontakte von</th></tr></thead><tbody>${tT}</tbody></table></div>
-      <div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Telefone</th><th>gehört</th></tr></thead><tbody>${tG}</tbody></table></div>
-      ${regeln ? `<div class="tabelle-rahmen"><table class="tbl"><thead><tr><th>Festgelegte Nummern</th><th></th><th></th></tr></thead><tbody>${regeln}</tbody></table></div>` : ""}`;
+      <div class="tabelle-rahmen"><table class="tbl zu"><thead><tr><th>Eigene Rufnummern</th><th>gehört</th></tr></thead><tbody>${tN}</tbody></table></div>
+      <div class="tabelle-rahmen"><table class="tbl zu"><thead><tr><th>Telefonbücher der FRITZ!Box</th><th>Kontakte von</th></tr></thead><tbody>${tT}</tbody></table></div>
+      <div class="tabelle-rahmen"><table class="tbl zu"><thead><tr><th>Telefone</th><th>gehört</th></tr></thead><tbody>${tG}</tbody></table></div>
+      ${regeln ? `<div class="tabelle-rahmen"><table class="tbl zu zu3"><thead><tr><th>Festgelegte Nummern</th><th></th><th></th></tr></thead><tbody>${regeln}</tbody></table></div>` : ""}`;
   }
 
   _meldenHtml(e) {
@@ -3264,6 +3264,7 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Fragezeichen</b> (links daneben): öffnet alle Erklärungen – grün umrandet. Gezeigt wird, was zum Reiter gehört, den du gerade offen hast; sind die Einstellungen offen, steht ihre Erklärung zuerst.</li>
       <li><b>Abschnitte (neu in 1.13):</b> Die Erklärungen sind in Abschnitte geteilt – „Zu den Einstellungen“, „Zum Reiter …“ und „Allgemein“. Jede dieser Überschriften steht auf einem durchgehenden, etwas dunkleren Balken, damit du Anfang und Ende gleich siehst.</li>
       <li><b>Auf- und Zuklappen (neu in 1.13):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Die Zeile reagiert auf ganzer Breite. Schließen geht oben mit einem Tipp auf die offene Überschrift oder unten auf die Zeile „Zuklappen“ (ebenfalls ganze Breite). Das gilt auch für „Zuletzt gesendet“ in den Einstellungen.</li>
+      <li><b>Einstellungen übersichtlicher (neu in 1.13.1):</b> Jede Überschrift in den Einstellungen („Wer bekommt Meldungen?“, „Zuordnung“, „Was wird gemeldet?“ …) steht auf einem durchgehenden, etwas dunkleren Balken. Jede Person hat einen kräftigeren, dunkleren Rahmen, damit du siehst, wo sie anfängt und aufhört. In der Zuordnung stehen die Namen zum Antippen direkt neben der ersten Spalte, in allen Tabellen an derselben Stelle.</li>
       <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
       <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
@@ -3613,6 +3614,12 @@ class PebsFritzKarte extends HTMLElement {
       .pl-hilfe { --pl-kopf: color-mix(in srgb, var(--success-color, #43a047) 17%, var(--card-background-color, var(--ha-card-background, #fff))); }
       .pl-titel { margin: 10px -12px 4px; padding: 5px 12px; background: var(--pl-kopf); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink); }
       .pl-hilfe .pl-inhalt { padding-top: 0; } .pl-hilfe [data-bteil]:first-child > .pl-titel { margin-top: 0; }
+      /* ab 1.13.1: Einstellungen – Überschriften als Balken über die ganze Breite, Personen mit kräftigem Rahmen, Zuordnung mit schmaler erster Spalte */
+      .pl-einst #einst-inhalt h4 { margin: 14px -12px 8px; padding: 6px 12px; background: var(--pl-kopf); font-size: 13.5px; }
+      .pl-einst #einst-inhalt [data-bteil]:first-child > h4:first-child { margin-top: -6px; }
+      .pl-einst .person-karte { border: 2px solid color-mix(in srgb, var(--primary-text-color) 38%, transparent); margin: 10px 0; }
+      table.tbl.zu th:first-child, table.tbl.zu td:first-child { width: min(300px, 46%); padding-right: 14px; }
+      table.tbl.zu3 th:nth-child(2), table.tbl.zu3 td:nth-child(2) { width: 1%; white-space: nowrap; padding-right: 14px; }
       .pl details.erkl { margin: 0; padding: 0; border-top: 0; } .pl details.erkl summary { font-size: 14px; color: var(--ink); padding-top: 8px; padding-bottom: 8px; } .pl .erkl-text { font-size: 13.5px; }
       .pl details.erkl + details.erkl { margin-top: 0; border-top: 1px solid color-mix(in srgb, var(--pl-farbe) 18%, transparent); }
       .pl .speicherleiste { background: var(--pl-grund); }

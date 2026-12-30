@@ -223,3 +223,18 @@ console.log("Fragezeichen und Zahnrad: ok");
 console.log("Überschriften und Auf-/Zuklappen: ok");
 
 
+
+// ab 1.13.1: Einstellungen – Überschriften als Balken, Personen mit kräftigem Rahmen, Zuordnung mit schmaler erster Spalte
+{
+  assert.ok(/\.pl-einst #einst-inhalt h4 \{[^}]*margin: 14px -12px[^}]*background: var\(--pl-kopf\)/.test(quelle), "Überschriften der Einstellungen: Balken über die ganze Breite");
+  assert.ok(/\.pl-einst \.person-karte \{[^}]*border: 2px solid/.test(quelle), "Personen: Rahmen 2 px");
+  assert.ok(/table\.tbl\.zu th:first-child, table\.tbl\.zu td:first-child \{[^}]*width: min\(300px, 46%\)/.test(quelle), "Zuordnung: erste Spalte schmal");
+  const k = new Karte();
+  k.setConfig({});
+  k._hass = hass; k._uhr = karte._uhr; k._d = ansicht;
+  const z = k._zuordnungHtml(k._ent(), ansicht);
+  assert.equal((z.match(/<table class="tbl zu/g) || []).length, (z.match(/<table /g) || []).length, "alle Tabellen der Zuordnung gekennzeichnet");
+  k._einstAuf = true;
+  assert.ok(html(k._hilfeTeile()).includes("Einstellungen übersichtlicher (neu in 1.13.1)"), "in der Hilfe erklärt");
+}
+console.log("Einstellungen übersichtlicher: ok");

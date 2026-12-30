@@ -299,3 +299,20 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Tests: Block „Überschriften und Auf-/Zuklappen“ in
   `tests/karte_test.mjs`. Im Test-Browser geprüft (30.12.2026: ganz rechts tippen öffnet, „Zuklappen“ unten und Tipp auf
   die offene Überschrift schließen, Handy-Breite); im echten Home Assistant vom Nutzer noch nicht angesehen.
+
+## Einstellungen übersichtlicher (ab 1.13.1)
+
+- Wunsch des Nutzers (30.12.2026, mit zwei Bildschirmfotos der Einstellungen): Der Rahmen um jede Person war kaum zu
+  sehen – 1 Pixel dicker und dunkler, damit man sieht, wo eine Person anfängt und aufhört. Die Überschriften („Wer
+  bekommt Meldungen?“, „Zuordnung“ …) dunkler hinterlegt und über die ganze Breite. In der Zuordnung stand die
+  zweite Spalte („gehört“, „Kontakte von“) weit rechts und in jeder Tabelle woanders – sie soll deutlich näher an
+  der ersten Spalte stehen.
+- Überschriften: jedes `h4` in `#einst-inhalt` ist ein Balken von Rand zu Rand (`margin: … -12px`, Farbe `--pl-kopf`
+  wie `.pl-titel` in den Erklärungen). `h4` außerhalb der Einstellungen (Reiter „Sperrliste“) bleibt, wie es ist.
+- Personen: `.pl-einst .person-karte` mit 2 px Rahmen, 38 % der Schriftfarbe (vorher 1 px `--rand`).
+- Zuordnung: die Tabellen tragen `tbl zu` (Festgelegte Nummern zusätzlich `zu3`); erste Spalte `min(300px, 46%)`,
+  damit die zweite in allen Tabellen an derselben Stelle direkt daneben beginnt. Neue Tabellen in der Zuordnung
+  ebenso kennzeichnen.
+- Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Tests: Block „Einstellungen übersichtlicher“ in
+  `tests/karte_test.mjs`. Nur mit den Tests geprüft, im echten Home Assistant vom Nutzer noch nicht angesehen.
+- Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich so übernehmen (Regel für alle peBs-Karten).
