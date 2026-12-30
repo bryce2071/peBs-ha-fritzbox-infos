@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.12.0";
+const VERSION = "1.13.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -943,6 +943,97 @@ const pebsStand = (zeit) => {
   return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
 };
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
+
+// ------------------------------------------------------------------ Auf- und Zuklappen (gleich in allen peBs-Karten)
+// Jeder aufklappbare Bereich (<details>) zeigt rechts in seiner Überschrift einen Doppelpfeil als Markierung: nach unten =
+// lässt sich aufklappen, nach oben = ist offen. Die ganze Zeile der Überschrift reagiert auf Tipp und Klick, ein Tipp auf
+// eine offene Überschrift klappt den Bereich wieder zu. Ist ein Bereich offen, steht an seinem Ende die Zeile „Zuklappen“
+// mit Doppelpfeil nach oben – auch sie reagiert auf ganzer Breite. Danach rollt die Überschrift wieder ins Bild, falls sie
+// nach oben hinausgeschoben war. Am Aufbau der Karte ändert sich nichts: Pfeil und Zeile unten sind reine Gestaltung
+// (::after), der Tipp auf die Zeile unten wird an der Wurzel abgefangen; die Karte erfährt das Zuklappen wie gewohnt über
+// „toggle“. Ausnehmen: <details data-pebs-klapp="aus"> (z. B. Menüs, die nur wie ein Aufklapp-Bereich gebaut sind).
+// Einbinden: PebsKlappen.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsKlappen {
+  static anbinden(wurzel) {
+    if (!wurzel) return null;
+    let k = PebsKlappen.gebunden.get(wurzel);
+    if (!k) {
+      k = new PebsKlappen(wurzel);
+      PebsKlappen.gebunden.set(wurzel, k);
+    }
+    return k;
+  }
+
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsKlappen.stil());
+      wurzel.adoptedStyleSheets = [...(wurzel.adoptedStyleSheets || []), blatt];
+    } catch (e) {
+      return; // ältere Browser oder Tests ohne echtes DOM: ohne Pfeil und ohne Zeile unten
+    }
+    if (typeof wurzel.addEventListener !== "function") return;
+    wurzel.addEventListener("click", (e) => this.klick(e));
+  }
+
+  // Ein Klick, der den Bereich selbst trifft (nicht seinen Inhalt), und zwar in der Zeile ganz unten
+  klick(e) {
+    const d = e.target;
+    if (!d || d.localName !== "details" || !d.open || d.getAttribute("data-pebs-klapp") === "aus") return;
+    if (!PebsKlappen.inZeileUnten(d, e.clientY)) return;
+    e.preventDefault();
+    d.open = false;
+    const kopf = d.querySelector(":scope > summary") || d;
+    const zeigen = () => {
+      const r = kopf.getBoundingClientRect();
+      const hoehe = window.innerHeight || document.documentElement.clientHeight;
+      if (r.top < 64 || r.bottom > hoehe) kopf.scrollIntoView({ block: "center", behavior: "auto" });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(zeigen);
+    else zeigen();
+  }
+
+  static inZeileUnten(d, y) {
+    const r = d.getBoundingClientRect();
+    let hoehe = 40, rand = 0;
+    try {
+      const zeile = getComputedStyle(d, "::after"), eigen = getComputedStyle(d);
+      const px = (v) => parseFloat(v) || 0;
+      hoehe = (px(zeile.height) || 20) + px(zeile.paddingTop) + px(zeile.paddingBottom) + px(zeile.borderTopWidth);
+      rand = px(eigen.paddingBottom) + px(eigen.borderBottomWidth);
+    } catch (e) {
+      /* dann mit den üblichen Maßen */
+    }
+    return y >= r.bottom - rand - hoehe - 1 && y <= r.bottom;
+  }
+
+  static pfeil(pfad) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#8a8a8a" d="${pfad}"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  }
+
+  static stil() {
+    const K = `details:not([data-pebs-klapp="aus"])`;
+    const runter = PebsKlappen.pfeil("M16.59,5.59L18,7L12,13L6,7L7.41,5.59L12,10.17L16.59,5.59M16.59,11.59L18,13L12,19L6,13L7.41,11.59L12,16.17L16.59,11.59Z");
+    const hoch = PebsKlappen.pfeil("M7.41,18.41L6,17L12,11L18,17L16.59,18.41L12,13.83L7.41,18.41M7.41,12.41L6,11L12,5L18,11L16.59,12.41L12,7.83L7.41,12.41Z");
+    return `
+      ${K} > summary { cursor: pointer; list-style: none; position: relative; box-sizing: border-box; padding-right: 30px;
+        min-height: 28px; -webkit-tap-highlight-color: transparent; }
+      ${K} > summary::-webkit-details-marker { display: none; }
+      ${K} > summary::marker { content: ""; }
+      ${K} > summary::after { content: ""; position: absolute; right: 4px; top: 50%; width: 22px; height: 22px;
+        margin: -11px 0 0; padding: 0; border: 0; transform: none; background: ${runter} center / 22px 22px no-repeat; }
+      ${K}[open] > summary::after { background-image: ${hoch}; }
+      ${K}[open]::after { content: "Zuklappen"; display: block; box-sizing: content-box; height: 20px; line-height: 20px;
+        margin: 8px 0 0; padding: 10px 30px 10px 4px; border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+        color: var(--secondary-text-color, #727272); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer;
+        background: ${hoch} right 4px center / 22px 22px no-repeat; -webkit-tap-highlight-color: transparent; }
+    `;
+  }
+}
+PebsKlappen.gebunden = new WeakMap();
+// ------------------------------------------------------------------ Ende „Auf- und Zuklappen“
 
 // ------------------------------------------------------------------ Auswahllisten von A bis Z (gleich in allen peBs-Karten)
 // Regel des Nutzers (30.12.2026): Auswahllisten sind alphabetisch von A bis Z sortiert – deutsch, Groß/klein egal, Umlaute
@@ -2498,6 +2589,7 @@ class PebsFritzKarte extends HTMLElement {
     this.attachShadow({ mode: "open" });
     PebsPosition.anbinden(this.shadowRoot);
     this._mk = new PebsMarkieren(this.shadowRoot);
+    PebsKlappen.anbinden(this.shadowRoot); // Doppelpfeil, ganze Zeile, Zeile „Zuklappen“ unten
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
     PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
     PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
@@ -3170,6 +3262,8 @@ class PebsFritzKarte extends HTMLElement {
     return this._erkl("ei-zeichen", "Fragezeichen und Zahnrad (neu in 1.12)", `<ul>
       <li><b>Zahnrad</b> (oben rechts über der Karte): öffnet direkt darunter alle Einstellungen – grau mit orangem Rand. Den Reiter „Einstellungen“ gibt es nicht mehr. Ein Punkt am Zahnrad heißt: Es gibt Änderungen, die noch nicht gespeichert sind.</li>
       <li><b>Fragezeichen</b> (links daneben): öffnet alle Erklärungen – grün umrandet. Gezeigt wird, was zum Reiter gehört, den du gerade offen hast; sind die Einstellungen offen, steht ihre Erklärung zuerst.</li>
+      <li><b>Abschnitte (neu in 1.13):</b> Die Erklärungen sind in Abschnitte geteilt – „Zu den Einstellungen“, „Zum Reiter …“ und „Allgemein“. Jede dieser Überschriften steht auf einem durchgehenden, etwas dunkleren Balken, damit du Anfang und Ende gleich siehst.</li>
+      <li><b>Auf- und Zuklappen (neu in 1.13):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Die Zeile reagiert auf ganzer Breite. Schließen geht oben mit einem Tipp auf die offene Überschrift oder unten auf die Zeile „Zuklappen“ (ebenfalls ganze Breite). Das gilt auch für „Zuletzt gesendet“ in den Einstellungen.</li>
       <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
       <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
@@ -3514,8 +3608,13 @@ class PebsFritzKarte extends HTMLElement {
       .pl-zu span { flex: 1; min-width: 0; } .pl-zu b { flex: none; font-size: 13px; padding: 0 6px; }
       .pl-zu.unten { justify-content: center; font-weight: 400; } .pl-zu.unten b { padding: 0 6px 0 0; }
       .pl-inhalt { padding: 6px 12px 8px; } .pl-mz:empty { display: none; } .pl-mz { border-top: 1px solid var(--rand); }
-      .pl-titel { margin: 8px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink2); }
-      .pl details.erkl { margin: 0; padding: 5px 0; border-top: 0; } .pl details.erkl summary { font-size: 14px; color: var(--ink); } .pl .erkl-text { font-size: 13.5px; }
+      /* ab 1.13.0: Überschriften der Abschnitte als durchgehender, etwas dunklerer Balken (heller als die Zeilen zum Schließen) */
+      .pl { --pl-kopf: color-mix(in srgb, var(--primary-text-color) 11%, var(--card-background-color, var(--ha-card-background, #fff))); }
+      .pl-hilfe { --pl-kopf: color-mix(in srgb, var(--success-color, #43a047) 17%, var(--card-background-color, var(--ha-card-background, #fff))); }
+      .pl-titel { margin: 10px -12px 4px; padding: 5px 12px; background: var(--pl-kopf); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink); }
+      .pl-hilfe .pl-inhalt { padding-top: 0; } .pl-hilfe [data-bteil]:first-child > .pl-titel { margin-top: 0; }
+      .pl details.erkl { margin: 0; padding: 0; border-top: 0; } .pl details.erkl summary { font-size: 14px; color: var(--ink); padding-top: 8px; padding-bottom: 8px; } .pl .erkl-text { font-size: 13.5px; }
+      .pl details.erkl + details.erkl { margin-top: 0; border-top: 1px solid color-mix(in srgb, var(--pl-farbe) 18%, transparent); }
       .pl .speicherleiste { background: var(--pl-grund); }
       details.erkl { margin: 14px 0 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
       details.erkl + details.erkl { margin-top: 4px; }

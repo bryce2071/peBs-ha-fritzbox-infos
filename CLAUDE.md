@@ -281,3 +281,21 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Ohne Menü-Zahlen fehlen nur diese Schalter.
 - Tests: Block „Fragezeichen und Zahnrad“ am Ende von `tests/karte_test.mjs`. Im Test-Browser geprüft (30.12.2026).
 
+## Überschriften als Balken und Auf-/Zuklappen (ab 1.13.0)
+
+- Wunsch des Nutzers (30.12.2026, zum Muster 1.12.0): In den Erklärungen sollen die Überschriften („Zu den
+  Einstellungen“, „Zum Reiter …“, „Allgemein“) etwas dunkler hinterlegt sein und über die ganze Breite gehen, damit
+  man die Abschnitte sieht. Die aufklappbaren Zeilen bekommen den Doppelpfeil, reagieren auf ganzer Breite und lassen
+  sich oben und unten schließen.
+- Überschriften: `.pl-titel` ist ein Balken von Rand zu Rand (`margin: … -12px`, hebt den Innenabstand von `.pl-inhalt`
+  auf), Farbe `--pl-kopf` – in den Erklärungen 17 % Grün, im grauen Bereich 11 % Schrift. Die Stufen sind: Grund 9 %,
+  Überschrift 17 %, Zeilen zum Schließen 24 %. Die erste Überschrift schließt ohne Lücke an die Zeile oben an.
+- Auf- und Zuklappen: gemeinsamer Baustein `PebsKlappen` (unverändert aus peBs News 1.10.0, steht vor „Auswahllisten von
+  A bis Z“), eingebunden mit `PebsKlappen.anbinden(this.shadowRoot)`. Er gilt von selbst für jedes `<details>` – hier
+  die Erklärungen (`_erkl`) und „Zuletzt gesendet“ (`details.abschnitt`): Doppelpfeil rechts (`summary::after`), Zeile
+  „Zuklappen“ am Ende des offenen Bereichs (`details[open]::after`). Die Karte merkt sich offen/zu weiter über `toggle`
+  (`_erklAuf`). Keine eigene `summary::after`-Gestaltung in der Karte; ausnehmen mit `data-pebs-klapp="aus"`.
+- In `.pl` haben die Zeilen 8 px Abstand oben und unten (größere Fläche zum Tippen) und eine dünne Linie dazwischen.
+- Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Tests: Block „Überschriften und Auf-/Zuklappen“ in
+  `tests/karte_test.mjs`. Im Test-Browser geprüft (30.12.2026: ganz rechts tippen öffnet, „Zuklappen“ unten und Tipp auf
+  die offene Überschrift schließen, Handy-Breite); im echten Home Assistant vom Nutzer noch nicht angesehen.

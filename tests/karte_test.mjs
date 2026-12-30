@@ -209,3 +209,17 @@ console.log("Karte: alle Reiter ok");
 }
 console.log("Fragezeichen und Zahnrad: ok");
 
+// ab 1.13.0: Überschriften als Balken, Baustein „Auf- und Zuklappen“ für alle aufklappbaren Zeilen
+{
+  assert.ok(quelle.includes("class PebsKlappen {") && quelle.includes("PebsKlappen.anbinden(this.shadowRoot)"), "Baustein Auf- und Zuklappen eingebunden");
+  assert.ok(quelle.indexOf("class PebsKlappen {") < quelle.indexOf("class PebsAz {"), "steht vor den Auswahllisten und dem ✕ zum Leeren");
+  assert.ok(/\.pl-titel \{[^}]*margin: 10px -12px[^}]*background: var\(--pl-kopf\)/.test(quelle), "Überschriften: Balken über die ganze Breite");
+  assert.ok(!/details\.erkl[^{]*summary::after/.test(quelle.replace(/class PebsKlappen[\s\S]*?Ende „Auf- und Zuklappen“/, "")), "kein eigener Pfeil neben dem Baustein");
+  const k = new Karte();
+  k.setConfig({});
+  k._hass = hass; k._uhr = karte._uhr; k._d = ansicht;
+  assert.ok(html(k._hilfeTeile()).includes("Auf- und Zuklappen (neu in 1.13)"), "in der Hilfe erklärt");
+}
+console.log("Überschriften und Auf-/Zuklappen: ok");
+
+
