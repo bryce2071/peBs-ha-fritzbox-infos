@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.9.0";
+const VERSION = "1.10.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -942,6 +942,57 @@ const pebsStand = (zeit) => {
   return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
 };
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
+
+// ------------------------------------------------------------------ Auswahllisten von A bis Z (gleich in allen peBs-Karten)
+// Regel des Nutzers (30.12.2026): Auswahllisten sind alphabetisch von A bis Z sortiert – deutsch, Groß/klein egal, Umlaute
+// beim Grundbuchstaben, Zahlen nach ihrem Wert. Sortiert werden alle <datalist> (Vorschläge beim Tippen) und jedes
+// <select> mit dem Attribut data-pebs-az. Oben bleiben Einträge mit leerem Wert („alle“, „automatisch“, „bitte wählen“),
+// unten Einträge zum Neuanlegen (Wert beginnt mit „+“ oder „__“, oder ist „-“). Die Auswahl bleibt erhalten. Kein
+// data-pebs-az bekommen Listen mit eigener Reihenfolge: Zeiträume, Jahre, Sortierung, Zustand, Einheiten, Stufen.
+// Eine <datalist> mit eigener Reihenfolge bekommt data-pebs-az="aus".
+// Einbinden: PebsAz.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsAz {
+  static vergleich(a, b) {
+    return String(a ?? "").localeCompare(String(b ?? ""), "de", { sensitivity: "base", numeric: true });
+  }
+
+  static ordnen(wurzel) {
+    for (const liste of wurzel.querySelectorAll("select[data-pebs-az], datalist")) {
+      if (liste.getAttribute("data-pebs-az") === "aus") continue;
+      const wahl = liste.tagName === "SELECT";
+      const vorher = wahl ? liste.value : null;
+      let bewegt = false;
+      for (const eltern of [liste, ...liste.querySelectorAll("optgroup")]) {
+        const alt = [...eltern.children].filter((o) => o.tagName === "OPTION");
+        if (alt.length < 2) continue;
+        const neu = alt.map((o, i) => {
+          const wert = o.hasAttribute("value") ? o.getAttribute("value") : o.textContent.trim();
+          const rang = !wahl ? 1 : wert === "" ? 0 : /^(\+|__)|^-$/.test(wert) ? 2 : 1;
+          return { o, i, rang, text: (wahl ? o.textContent : wert || o.textContent).trim() };
+        }).sort((a, b) => a.rang - b.rang || (a.rang === 1 ? PebsAz.vergleich(a.text, b.text) : 0) || a.i - b.i).map((x) => x.o);
+        if (neu.every((o, i) => o === alt[i])) continue;
+        const platz = alt.map((o) => { const p = document.createComment(""); eltern.replaceChild(p, o); return p; });
+        platz.forEach((p, i) => eltern.replaceChild(neu[i], p));
+        bewegt = true;
+      }
+      if (bewegt && wahl && liste.value !== vorher) liste.value = vorher;
+    }
+  }
+
+  static anbinden(wurzel) {
+    if (!wurzel || PebsAz.gebunden.has(wurzel) || typeof MutationObserver === "undefined") return;
+    PebsAz.gebunden.add(wurzel);
+    const beobachter = new MutationObserver(() => lauf());
+    const lauf = () => {
+      beobachter.disconnect(); // das eigene Umsortieren nicht wieder beobachten
+      try { PebsAz.ordnen(wurzel); } catch (_e) { /* eine Liste, die sich nicht sortieren lässt, bleibt, wie sie ist */ }
+      beobachter.observe(wurzel, { childList: true, subtree: true });
+    };
+    lauf();
+  }
+}
+PebsAz.gebunden = new WeakSet();
+// ------------------------------------------------------------------ Ende „Auswahllisten von A bis Z“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
@@ -2447,6 +2498,7 @@ class PebsFritzKarte extends HTMLElement {
     PebsPosition.anbinden(this.shadowRoot);
     this._mk = new PebsMarkieren(this.shadowRoot);
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+    PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
     PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
     this._tab = "anrufe";
     this._d = null;
@@ -2947,7 +2999,7 @@ class PebsFritzKarte extends HTMLElement {
       </div>`;
     }).join("");
     const frei = (d.personen_ha || []).filter((x) => !(e.personen || []).some((p) => p.person === x.entity_id));
-    const neu = `<div class="pk-neu"><select class="auswahl" data-feld="neue-person"><option value="">Person aus Home Assistant …</option>${frei.map((x) => `<option value="${esc(x.entity_id)}"${this._neuePerson === x.entity_id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="__frei"${this._neuePerson === "__frei" ? " selected" : ""}>Ohne Person (nur Name)</option></select><button type="button" class="knopf klein" data-aktion="person-neu"><ha-icon icon="mdi:account-plus-outline"></ha-icon><span>Hinzufügen</span></button></div>`;
+    const neu = `<div class="pk-neu"><select data-pebs-az class="auswahl" data-feld="neue-person"><option value="">Person aus Home Assistant …</option>${frei.map((x) => `<option value="${esc(x.entity_id)}"${this._neuePerson === x.entity_id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="__frei"${this._neuePerson === "__frei" ? " selected" : ""}>Ohne Person (nur Name)</option></select><button type="button" class="knopf klein" data-aktion="person-neu"><ha-icon icon="mdi:account-plus-outline"></ha-icon><span>Hinzufügen</span></button></div>`;
     return `<h4><ha-icon icon="mdi:account-multiple-outline"></ha-icon>Wer bekommt Meldungen?</h4>${karten || this._leer("mdi:account-off-outline", "Noch niemand eingetragen.")}${neu}`;
   }
 
@@ -2992,11 +3044,11 @@ class PebsFritzKarte extends HTMLElement {
     const m = d.status?.monitor || {};
     return `<h4><ha-icon icon="mdi:lan-connect"></ha-icon>Verbindung</h4>
       <div class="formular">
-        <label>FRITZ!Box <select class="auswahl" data-e="fritz_eintrag"><option value="">automatisch (FRITZ!Box Tools mit Anrufliste)</option>${eintraege.map((x) => `<option value="${esc(x.entry_id)}"${e.fritz_eintrag === x.entry_id ? " selected" : ""}>${esc(x.titel)} (${esc(x.host)})</option>`).join("")}</select></label>
+        <label>FRITZ!Box <select data-pebs-az class="auswahl" data-e="fritz_eintrag"><option value="">automatisch (FRITZ!Box Tools mit Anrufliste)</option>${eintraege.map((x) => `<option value="${esc(x.entry_id)}"${e.fritz_eintrag === x.entry_id ? " selected" : ""}>${esc(x.titel)} (${esc(x.host)})</option>`).join("")}</select></label>
         <label class="schalter"><input type="checkbox" data-e="monitor" data-typ="bool"${e.monitor ? " checked" : ""}><span>Anrufmonitor nutzen – Meldung Sekunden nach dem Auflegen ${m.an ? (m.verbunden ? `<span class="status gut">verbunden</span>` : `<span class="status warnung" title="${esc(m.fehler || "")}">nicht verbunden</span>`) : ""}</span></label>
         ${m.an && !m.verbunden && m.fehler ? `<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><span>${esc(m.fehler)}</span></div>` : ""}
         <label>Ohne Anrufmonitor die Anrufliste alle <input class="feld zahl" type="number" min="20" max="3600" data-e="abfrage_s" data-typ="zahl" value="${esc(e.abfrage_s ?? 60)}" style="width:76px"> Sekunden holen</label>
-        <label>E-Mails verschicken mit <select class="auswahl" data-e="mail_konto"><option value="">– kein E-Mail-Konto –</option>${konten.map((k) => `<option value="${esc(k.wert)}"${e.mail_konto === k.wert ? " selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label>
+        <label>E-Mails verschicken mit <select data-pebs-az class="auswahl" data-e="mail_konto"><option value="">– kein E-Mail-Konto –</option>${konten.map((k) => `<option value="${esc(k.wert)}"${e.mail_konto === k.wert ? " selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label>
         <label>Tipp auf die Handy-Meldung öffnet <input class="feld breit" type="text" data-e="link" value="${esc(e.link || "")}" placeholder="/pebs-assistent/…" autocomplete="off"></label>
         ${d.assistent_da ? `<div class="knoepfe"><button type="button" class="knopf klein flach" data-aktion="link-assistent" title="Adresse der Karte des peBs Assistent mit den Rückrufen unter „Zu entscheiden“ eintragen – danach Speichern"><ha-icon icon="mdi:link-variant"></ha-icon><span>Rückrufe im peBs Assistent eintragen</span></button></div>` : ""}
         <label class="schalter"><input type="checkbox" data-e="assistent" data-typ="bool"${e.assistent !== false ? " checked" : ""}><span>Offene Rückrufe im peBs Assistent unter „Zu entscheiden“${d.assistent_da ? "" : ` <small class="orange">(peBs Assistent nicht gefunden)</small>`}</span></label>
@@ -3046,6 +3098,7 @@ class PebsFritzKarte extends HTMLElement {
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
       <li><b>Claude hakt mit ab (neu in 1.7):</b> Fragst du Claude unter einem Anruf mit offenem Rückruf und schreibst, dass du schon zurückgerufen hast oder kein Rückruf nötig ist, hakt Claude den Rückruf selbst ab – unter der Antwort steht, was abgehakt wurde, mit „Rückgängig“. Die Meldungen auf den Handys verschwinden wie bei „Erledigt“.</li>
       <li><b>Claude antworten (neu in 1.4):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.</li>
+      <li><b>Auswahllisten von A bis Z (neu in 1.10):</b> Auswahllisten mit Namen – zum Beispiel Personen, Kategorien, Konten oder Gruppen – sind alphabetisch sortiert, ebenso die Vorschläge, die beim Tippen in einem Feld erscheinen. Umlaute stehen bei ihrem Grundbuchstaben (Ä bei A), Groß- und Kleinschreibung spielt keine Rolle. Einträge wie „alle“, „automatisch“ oder „bitte wählen“ bleiben oben, ein Eintrag zum Neuanlegen bleibt unten. Listen mit eigener Reihenfolge – Zeiträume, Jahre, Sortierung, Zustand, Einheiten – bleiben, wie sie sind.</li>
       <li><b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.</li>
       <li><b>Ansicht bleibt stehen (neu in 1.3):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.</li></ul>`);
   }
