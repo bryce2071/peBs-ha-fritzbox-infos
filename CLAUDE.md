@@ -176,6 +176,36 @@
   gelöscht“. Im leeren Reiter „Anrufbeantworter“ steht dann ein Hinweis. Erklärt in „Was steht in der Anrufliste?“.
 - Tests: `test_anrufbeantworter_ohne_nachricht` in `tests/test_logik.py` und `tests/test_kern.py`.
 
+## Nachricht als Text und ganz oben im Assistenten (ab 1.11.0)
+
+- Wunsch des Nutzers (30.12.2026): Im Persönlichen Assistenten soll „immer ganz oben als Erstes“ stehen, was auf den
+  Anrufbeantworter gesprochen wurde – als kurzer Text, daneben ein Knopf zum Anhören und einer zum Löschen.
+- Text: `kern._ab_texte_planen` (nach jedem Abruf) startet für Nachrichten ohne Text `_ab_texte_lesen` als
+  Hintergrundaufgabe: Aufnahme holen (`zugang.ab_datei`, **ohne** sie als gehört zu markieren), `logik.wav_fuer_browser`
+  → `logik.wav_fuer_sprache` (mono, 16 kHz, höchstens `SPRACHE_MAX_S` = 58 s) → `_sprache_zu_text`: Spracherkennung von
+  Home Assistant (`stt`, `stt.home_assistant_cloud` zuerst, sonst die erste Entität; erst rohe Töne wie die
+  Sprachassistenten, bei Misserfolg noch einmal mit WAV-Kopf). Es ist der Wortlaut, keine Zusammenfassung – dafür
+  bräuchte es einen KI-Dienst (der Nutzer will dafür vorerst nichts extra zahlen).
+- Stand je Nachricht in `daten["ab_texte"]` (Schlüssel `logik.ab_text_schluessel` = `<tam>-<index>|<zeit>`, weil die
+  FRITZ!Box Nummern neu vergibt): `stand` ok | leer | fehler | ohne (keine Spracherkennung da), `text`, `zeit`,
+  `versuche` (höchstens `AB_TEXT_VERSUCHE`, Abstand `AB_TEXT_PAUSE_MIN`), `gekuerzt`. Ist die Nachricht weg, wird der
+  Text vergessen. Die Aufnahme selbst wird nie gespeichert; der Text steht nicht in der Diagnose.
+- Datenschutz: Die Aufnahme geht an den Spracherkennungs-Dienst (bei Home Assistant Cloud außer Haus). Einstellung
+  `ab_text` (Standard an, Karte › Einstellungen); in der Karte und im Assistenten erklärt.
+- Ansicht: jede Nachricht in `ansicht["ab"]["nachrichten"]` trägt `text`, `text_stand`, `text_hinweis`
+  (`logik.ab_text_anzeige`); die Karte zeigt den Text unter der Nachricht (`.ab-text`).
+- Assistent: `assistent_offen` liefert neben `rueckrufe` die Gruppe `ab` (`logik.ab_gruppe`) mit `oben: true` – der
+  peBs Assistent ab 1.111.0 zeigt sie als Allererstes in „Zu tun“ (dort `_entsHtml(null, "oben")`). Je Nachricht
+  `hinweis` = Text, `datei` = Aufnahme („Nachricht anhören“ – markiert beim Abspielen als gehört), Aktionen `loeschen`
+  (mit `frage`), `gelesen` bzw. `neu`. `assistent_entscheiden` mit `gruppe: "ab"` → `_assistent_ab` (id =
+  `<tam>-<index>|<zeit>`; passt die Zeit nicht mehr, wird nichts gelöscht). `anzahl` hat jetzt auch `ab`. Ändert der
+  Assistent `oben`, `datei_text` oder `frage`, hier mitziehen.
+- An der echten FRITZ!Box noch nicht erprobt (am 30.12.2026 lag keine Nachricht auf dem Anrufbeantworter): Beim
+  ersten echten Anruf prüfen, ob der Text kommt; sonst im Log nach „Text der Nachricht … nicht erkannt“ suchen
+  (Debug) und `_sprache_zu_text` ansehen.
+- In den Tests ist `ab_text` aus (Fixture `nachbauten`), außer in `test_nachricht_als_text_*` – dort wird
+  `FritzKern._sprache_zu_text` ersetzt.
+
 ## Sperrliste der FRITZ!Box (ab 1.9.0)
 
 - Wunsch des Nutzers (29.12.2026): eine Nummer aus der Integration auf die Sperrliste der FRITZ!Box übernehmen.

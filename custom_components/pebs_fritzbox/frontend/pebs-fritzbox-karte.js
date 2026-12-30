@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.10.1";
+const VERSION = "1.11.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2928,6 +2928,7 @@ class PebsFritzKarte extends HTMLElement {
       <div class="rr-kopf"><ha-icon class="rr-icon" icon="${m.neu ? "mdi:voicemail" : "mdi:email-open-outline"}"></ha-icon><div class="rr-text">
         <div class="rr-wer"><b>${esc(m.name || m.anzeige || "Nummer unterdrückt")}</b>${PebsWeitergeben.claudeZahl(this, PebsWeitergeben.claudeAnzahl(this, HERKUNFT, `fritz-ab-${key}-${m.zeit}`))}${m.name && m.anzeige ? ` <span class="nummer">${esc(m.anzeige)}</span>` : ""}${m.neu ? ` <span class="chip warnung">neu</span>` : ""}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : m.rueckruf ? ` <span class="chip gut">Rückruf erledigt</span>` : ""}</div>
         <div class="rr-unter">${esc(unter.join(" · "))}</div></div></div>
+      ${m.text ? `<div class="ab-text" title="Von der Spracherkennung mitgeschrieben">„${esc(m.text)}“</div>` : ""}${m.text_hinweis ? `<div class="ab-text-hinweis">${esc(m.text_hinweis)}</div>` : ""}
       <div class="knoepfe">
         <button type="button" class="knopf klein" data-aktion="ab-spielen" data-tam="${esc(m.tam)}" data-index="${esc(m.index)}" data-wer="${esc(m.wer || "")}" data-zeit="${esc(m.zeit || "")}"><ha-icon icon="mdi:play"></ha-icon><span>${spielt ? "Läuft oben" : "Anhören"}</span></button>
         ${m.tel ? `<a class="knopf klein flach" href="${esc(m.tel)}"><ha-icon icon="mdi:phone"></ha-icon><span>Anrufen</span></a>` : ""}
@@ -2943,6 +2944,8 @@ class PebsFritzKarte extends HTMLElement {
   _erklAb() {
     const f = this._d?.ab?.format;
     return this._erkl("ab-wie", "So funktioniert der Anrufbeantworter hier", `<ul>
+      <li><b>Nachricht als Text (neu in 1.11.0):</b> Unter jeder Nachricht steht in Anführungszeichen, was gesprochen wurde – mitgeschrieben von der Spracherkennung von Home Assistant (Home Assistant Cloud, wenn vorhanden). Dafür holt Home Assistant die Aufnahme einmal aus der FRITZ!Box und gibt sie an diesen Dienst; die Nachricht bleibt dabei „neu“, und gespeichert wird nur der Text. Namen und Zahlen können falsch erkannt sein – im Zweifel anhören. Bei langen Nachrichten wird nur die erste knappe Minute mitgeschrieben. Abschalten: Einstellungen, „Nachrichten … als Text mitschreiben“.</li>
+      <li><b>Im Persönlichen Assistenten ganz oben (neu in 1.11.0):</b> Jede Nachricht, die auf dem Anrufbeantworter liegt, steht dort unter „Zu tun“ als Allererstes – mit dem Text, „Nachricht anhören“, „In der FRITZ!Box löschen“ und „Als gehört markieren“. Ist sie gelöscht, verschwindet sie auch dort.</li>
       <li>Die Nachrichten kommen direkt aus der FRITZ!Box (alle zehn Minuten und nach jedem Anruf beim AB neu gelesen). Die Aufnahme selbst wird erst beim <b>Anhören</b> geholt und nicht in Home Assistant gespeichert.</li>
       <li>Beim Anhören wird die Nachricht auch in der FRITZ!Box als <b>gehört</b> markiert – die Anzeige „neue Nachricht“ an den Telefonen verschwindet dann. „Als neu markieren“ holt sie zurück.</li>
       <li><b>Löschen</b> löscht die Nachricht in der FRITZ!Box – sie ist danach auch dort weg. „Alle abgehörten löschen“ lässt neue Nachrichten stehen.</li>
@@ -3037,6 +3040,7 @@ class PebsFritzKarte extends HTMLElement {
       <div class="formular">
         <label>Erinnern nach ${zahl("erinnern_nach_min", e.erinnern_nach_min, 0, 2880)} Minuten, höchstens ${zahl("erinnern_max", e.erinnern_max, 0, 5, 56)}-mal <small>(0 = nie)</small></label>
         <label class="schalter"><input type="checkbox" data-e="ruhe_an" data-typ="bool"${e.ruhe_an ? " checked" : ""}><span>Ruhezeit von <input class="feld zeit" type="time" data-e="ruhe_von" value="${esc(e.ruhe_von || "22:00")}"> bis <input class="feld zeit" type="time" data-e="ruhe_bis" value="${esc(e.ruhe_bis || "07:00")}"> – Meldungen kommen danach</span></label>
+        <label class="schalter"><input type="checkbox" data-e="ab_text" data-typ="bool"${e.ab_text !== false ? " checked" : ""}><span>Nachrichten auf dem Anrufbeantworter als Text mitschreiben (Spracherkennung von Home Assistant – die Aufnahme geht dafür an diesen Dienst)</span></label>
         <label class="schalter"><input type="checkbox" data-e="auto_erledigt" data-typ="bool"${e.auto_erledigt !== false ? " checked" : ""}><span>Von selbst erledigt, wenn über die FRITZ!Box zurückgerufen wurde oder die Nummer wieder anrief und jemand ranging</span></label>
         <label>Offene Rückrufe nach ${zahl("ablauf_tage", e.ablauf_tage, 0, 60, 56)} Tagen aus der Liste nehmen <small>(0 = nie)</small></label>
       </div>`;
@@ -3131,7 +3135,7 @@ class PebsFritzKarte extends HTMLElement {
     const e = this._ent();
     const personen = (e.personen || []).map((p) => ({ ...p, id: p.id || slug(p.name) }));
     const daten = {};
-    for (const k of ["nummern", "telefonbuecher", "geraete", "melden", "erinnern_nach_min", "erinnern_max", "ruhe_an", "ruhe_von", "ruhe_bis", "auto_erledigt", "ablauf_tage", "assistent", "monitor", "abfrage_s", "mail_konto", "link", "fritz_eintrag"]) {
+    for (const k of ["nummern", "telefonbuecher", "geraete", "melden", "erinnern_nach_min", "erinnern_max", "ruhe_an", "ruhe_von", "ruhe_bis", "auto_erledigt", "ablauf_tage", "assistent", "ab_text", "monitor", "abfrage_s", "mail_konto", "link", "fritz_eintrag"]) {
       if (e[k] !== undefined) daten[k] = e[k];
     }
     daten.personen = personen;
@@ -3345,6 +3349,8 @@ class PebsFritzKarte extends HTMLElement {
       .zahl { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; } .zahl.warn { background: var(--rot); }
       .inhalt { padding-top: 6px; }
       h4 { font-size: 13px; margin: 16px 0 6px; display: flex; align-items: center; gap: 5px; } h4 ha-icon { --mdc-icon-size: 16px; color: var(--ink2); } h4 small { font-weight: 400; color: var(--ink2); }
+      .ab-text { margin: 6px 0 2px; padding: 6px 10px; border-left: 3px solid var(--rand); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+      .ab-text-hinweis { margin: 2px 0; font-size: 12px; color: var(--ink2); }
       .hinweis-klein { margin: 0 8px 12px; text-align: center; font-size: 13px; color: var(--ink2); }
       .leer { padding: 24px 8px; text-align: center; color: var(--ink2); } .leer ha-icon { --mdc-icon-size: 36px; } .leer.klein { padding: 14px; font-size: 13px; } .leer.klein ha-icon { --mdc-icon-size: 26px; }
       small, .klein:not(.knopf):not(.pchip) { font-size: 12px; color: var(--ink2); } .klein.orange:not(.knopf), small.orange { color: var(--orange); } .klein.rot:not(.knopf) { color: var(--rot); }

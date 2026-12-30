@@ -137,6 +137,10 @@
           "name": "In peBs Assistent",
           "description": "Show open callbacks in peBs Assistent under decisions."
         },
+        "ab_text": {
+          "name": "Messages as text",
+          "description": "Have answering-machine messages transcribed by Home Assistant speech-to-text."
+        },
         "monitor": {
           "name": "Call monitor",
           "description": "Use the FRITZ!Box call monitor (message seconds after hang-up)."

@@ -3,6 +3,7 @@ Erinnerung, Dienste, peBs Assistent, To-do-Liste, Anrufmonitor – und die Beisp
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 from pathlib import Path
@@ -142,6 +143,8 @@ def nachbauten(monkeypatch: Any) -> None:
     Monitor.gestartet = []
     MAILS.clear()
     monkeypatch.setattr(kern_modul, "FritzZugang", Box)
+    # „Nachricht als Text“ (ab 1.11.0) in den übrigen Tests aus – sie holt im Hintergrund die Aufnahme
+    monkeypatch.setitem(logik.STANDARD, "ab_text", False)
     monkeypatch.setattr(kern_modul, "Anrufmonitor", Monitor)
     monkeypatch.setattr(melden, "mail_senden", lambda zugang, an, betreff, text, name: MAILS.append((an, betreff, zugang["server"])) or "")
 
@@ -311,7 +314,7 @@ async def test_dienste_assistent_todo_und_regeln(hass):
     # peBs Assistent
     offen = await _dienst(hass, "assistent_offen", {"mit_verworfen": True})
     assert offen["ok"] and offen["gruppen"][0]["eintraege"][0]["id"] == rid
-    assert (await _dienst(hass, "assistent_offen", {"nur_anzahl": True}))["anzahl"] == {"rueckrufe": 1}
+    assert (await _dienst(hass, "assistent_offen", {"nur_anzahl": True}))["anzahl"] == {"rueckrufe": 1, "ab": 0}
     antwort = await _dienst(hass, "assistent_entscheiden", {"gruppe": "rueckrufe", "id": rid, "aktion": "person:bert"})
     assert antwort == {"ok": True, "text": "Bert ruft zurück."}
     assert kern._rueckruf(rid)["fuer"] == ["bert"]  # noqa: SLF001
@@ -661,3 +664,72 @@ async def test_anrufbeantworter_ohne_nachricht(hass):
     await _abruf(kern, anrufliste(ohne), 12, 10, 5)
     assert kern.ansicht["anrufe"][0]["nachricht"] is True and kern.ansicht["offen"][0]["nachricht"] is True
     assert kern.ansicht["anrufe"][0]["ab_nachricht"]["index"] == 7
+
+
+@pytest.mark.asyncio
+async def test_nachricht_als_text_und_ganz_oben_im_assistenten(hass, monkeypatch):
+    """Ab 1.11.0: Text der Nachricht von der Spracherkennung, Gruppe „ab“ steht im peBs Assistent ganz oben."""
+    gehoert: list[int] = []
+
+    async def erkennen(self, toene: bytes) -> str | None:
+        gehoert.append(len(toene))
+        return "  Guten Tag,   hier ist Max Muster. Bitte um Rückruf.  "
+
+    monkeypatch.setattr(kern_modul.FritzKern, "_sprache_zu_text", erkennen)
+    kern = await _einrichten(hass)
+    await _dienst(hass, "einstellungen", {"ab_text": True})
+    await _abruf(kern, anrufliste(), 12, 11, 0)
+    Box.ab = ab_nachrichten_xml(ab_nachricht(3, datum(12, 11, 20), MAX, name="Max Muster"))
+    ab_anruf = anruf(9, 1, datum(12, 11, 20), gegen=MAX, name="Max Muster", port=40, geraet="Anrufbeantworter 1",
+                     dauer="0:01", pfad="/download.lua?path=/data/tam/rec/rec.0.003")
+    await _abruf(kern, anrufliste(ab_anruf), 12, 11, 22)
+    assert kern.ansicht["ab"]["nachrichten"][0]["text_stand"] == "laeuft"
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if not kern._ab_text_laeuft:  # noqa: SLF001
+            break
+    m = kern.ansicht["ab"]["nachrichten"][0]
+    assert m["text"] == "Guten Tag, hier ist Max Muster. Bitte um Rückruf." and m["text_stand"] == "ok"
+    assert gehoert == [32] and m["neu"]  # 8 Töne A-law 8 kHz → 16 Töne 16 kHz; nicht als gehört markiert
+    assert not [x for x in Box.ab_aufrufe if x[0] == "markieren"]
+    # einmal erkannt, nicht noch einmal
+    await _abruf(kern, anrufliste(ab_anruf), 12, 11, 40)
+    await asyncio.sleep(0)
+    assert len(gehoert) == 1
+    # im peBs Assistent: eigene Gruppe, ganz oben, mit Text, Anhören und Löschen
+    offen = await _dienst(hass, "assistent_offen", {})
+    rueckrufe, ab = offen["gruppen"]
+    assert ab["key"] == "ab" and ab["oben"] is True and rueckrufe["key"] == "rueckrufe" and "oben" not in rueckrufe
+    assert offen["anzahl"] == {"rueckrufe": 1, "ab": 1}
+    e = ab["eintraege"][0]
+    assert e["titel"] == "Nachricht von Max Muster (0170 1110001)" and e["hinweis"] == "„Guten Tag, hier ist Max Muster. Bitte um Rückruf.“"
+    assert e["datei"] == "/api/pebs_fritzbox/ab/0/3" and e["datei_text"] == "Nachricht anhören"
+    assert [a["key"] for a in e["aktionen"]] == ["loeschen", "gelesen"] and e["aktionen"][0]["frage"]
+    r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "ab", "id": e["id"], "aktion": "gelesen"})
+    assert r["ok"] and ("markieren", 0, 3, True) in Box.ab_aufrufe
+    r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "ab", "id": "0-3|falsch", "aktion": "loeschen"})
+    assert not r["ok"] and ("loeschen", 0, 3) not in Box.ab_aufrufe
+    r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "ab", "id": e["id"], "aktion": "loeschen"})
+    assert r["ok"] and ("loeschen", 0, 3) in Box.ab_aufrufe
+    assert (await _dienst(hass, "assistent_offen", {}))["gruppen"][1]["eintraege"] == []
+    # der Rückruf bleibt offen, der Text ist mit der Nachricht weg
+    await _abruf(kern, anrufliste(ab_anruf), 12, 11, 50)
+    assert kern.daten["ab_texte"] == {} and len(kern.ansicht["offen"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_nachricht_als_text_ohne_spracherkennung(hass, monkeypatch):
+    async def keine(self, toene: bytes) -> str | None:
+        return None
+
+    monkeypatch.setattr(kern_modul.FritzKern, "_sprache_zu_text", keine)
+    kern = await _einrichten(hass)
+    await _dienst(hass, "einstellungen", {"ab_text": True})
+    Box.ab = ab_nachrichten_xml(ab_nachricht(3, datum(12, 11, 20), MAX))
+    await _abruf(kern, anrufliste(), 12, 11, 22)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    m = kern.ansicht["ab"]["nachrichten"][0]
+    assert m["text"] == "" and m["text_stand"] == "ohne" and "Spracherkennung" in m["text_hinweis"]
+    e = (await _dienst(hass, "assistent_offen", {}))["gruppen"][1]["eintraege"][0]
+    assert e["hinweis"] == m["text_hinweis"] and e["datei_text"] == "Nachricht anhören"

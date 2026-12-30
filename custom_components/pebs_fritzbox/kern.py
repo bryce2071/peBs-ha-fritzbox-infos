@@ -73,6 +73,7 @@ def _leer() -> dict[str, Any]:
         "rueckrufe": [],
         "regeln": [],
         "verlauf": {},
+        "ab_texte": {},  # ab 1.11.0: Nachricht (ab_text_schluessel) → {stand, text, zeit, versuche, gekuerzt}
         "telefonbuecher": [],
         "tb_index": {},
         "eigene_nummern": [],
@@ -110,6 +111,7 @@ class FritzKern:
         self.ab: dict[str, Any] = {"tams": [], "nachrichten": [], "zeit": None, "fehler": "", "format": ""}
         self._ab_naechste: datetime | None = None
         self._ab_audio: dict[str, tuple[float, bytes]] = {}
+        self._ab_text_laeuft = False
 
     # ------------------------------------------------------------ Laden, Start, Stopp
 
@@ -404,6 +406,7 @@ class FritzKern:
                     auftraege.append({"tun": "still", "rid": rid, "anlass": "wieder"})
         if auftraege:
             await self._ausfuehren(auftraege, jetzt)
+        self._ab_texte_planen(jetzt)
         for rid in logik.aufraeumen(self.daten, jetzt):
             r = self._rueckruf(rid)
             if r:
@@ -572,6 +575,101 @@ class FritzKern:
                 fehler = str(err)
         nachrichten.sort(key=lambda m: (m.get("zeit") or "", m["index"]), reverse=True)
         self.ab.update(tams=tams, nachrichten=nachrichten, zeit=logik.iso(jetzt), fehler=fehler)
+
+    # ------------------------------------------------------------ Nachricht als Text (ab 1.11.0)
+
+    def _sprach_dienst(self) -> Any:
+        """Spracherkennung von Home Assistant: Home Assistant Cloud zuerst, sonst die erste, die es gibt."""
+        try:
+            from homeassistant.components import stt  # noqa: PLC0415
+        except ImportError:
+            return None
+        kennungen = sorted(self.hass.states.async_entity_ids("stt"),
+                           key=lambda k: (k != "stt.home_assistant_cloud", k))
+        for kennung in kennungen:
+            dienst = stt.async_get_speech_to_text_entity(self.hass, kennung)
+            if dienst is not None:
+                return dienst
+        return None
+
+    async def _sprache_zu_text(self, toene: bytes) -> str | None:
+        """Rohe Töne (16 kHz, 16 Bit, mono) → Text. None = keine Spracherkennung da; FritzFehler = nicht erkannt."""
+        dienst = self._sprach_dienst()
+        if dienst is None:
+            return None
+        from homeassistant.components import stt  # noqa: PLC0415
+
+        sprachen = list(getattr(dienst, "supported_languages", None) or [])
+        kurz = str(self.hass.config.language or "de").split("-")[0].lower()
+        sprache = next((x for x in sprachen if x.lower() == f"{kurz}-{kurz}"), None) or next(
+            (x for x in sprachen if x.lower().split("-")[0] == kurz), None) or (sprachen[0] if sprachen else "de-DE")
+        angaben = stt.SpeechMetadata(
+            language=sprache, format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
+            bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+            channel=stt.AudioChannels.CHANNEL_MONO)
+
+        async def strom(daten: bytes) -> Any:
+            for i in range(0, len(daten), 8192):
+                yield daten[i:i + 8192]
+
+        letzter = "nicht erkannt"
+        # erst wie die Sprachassistenten von Home Assistant (rohe Töne), sonst noch einmal als WAV mit Kopf
+        for daten in (toene, logik._wav(toene, logik.SPRACHE_HZ)):  # noqa: SLF001
+            try:
+                ergebnis = await asyncio.wait_for(dienst.async_process_audio_stream(angaben, strom(daten)), 120)
+            except Exception as err:  # noqa: BLE001 – fremder Dienst: jeder Fehler heißt „nicht erkannt“
+                letzter = str(err) or type(err).__name__
+                continue
+            if ergebnis.result == stt.SpeechResultState.SUCCESS:
+                return str(ergebnis.text or "")
+        raise FritzFehler(letzter)
+
+    def _ab_texte_planen(self, jetzt: datetime) -> None:
+        """Texte gelöschter Nachrichten vergessen und für neue die Erkennung im Hintergrund beginnen."""
+        texte = self.daten.setdefault("ab_texte", {})
+        if self.ab.get("fehler"):
+            return
+        da = {logik.ab_text_schluessel(m) for m in self.ab["nachrichten"]}
+        for k in [k for k in texte if k not in da]:
+            del texte[k]
+            self._speichern()
+        if not self.e.get("ab_text", True) or self._ab_text_laeuft:
+            return
+        offen = [m for m in self.ab["nachrichten"]
+                 if m.get("pfad") and logik.ab_text_faellig(texte.get(logik.ab_text_schluessel(m)), jetzt)]
+        if offen:
+            self._ab_text_laeuft = True
+            self.entry.async_create_background_task(self.hass, self._ab_texte_lesen(offen), f"{DOMAIN}_ab_text")
+
+    async def _ab_texte_lesen(self, nachrichten: list[dict[str, Any]]) -> None:
+        """Aufnahmen holen (ohne sie als gehört zu markieren) und mitschreiben lassen – nichts davon auf die Platte."""
+        try:
+            for m in nachrichten:
+                k = logik.ab_text_schluessel(m)
+                texte = self.daten.setdefault("ab_texte", {})
+                alt = texte.get(k) or {}
+                neu: dict[str, Any] = {"zeit": logik.iso(self._jetzt()), "versuche": int(alt.get("versuche") or 0) + 1}
+                try:
+                    zugang = self.zugang or await self._zugang()
+                    if zugang is None:
+                        raise FritzFehler("Keine Verbindung zur FRITZ!Box.")
+                    roh = await self.hass.async_add_executor_job(zugang.ab_datei, m["pfad"])
+                    wav, _ = await self.hass.async_add_executor_job(logik.wav_fuer_browser, roh)
+                    toene, gekuerzt = await self.hass.async_add_executor_job(logik.wav_fuer_sprache, wav)
+                    erkannt = await self._sprache_zu_text(toene)
+                    if erkannt is None:
+                        neu.update(stand="ohne", versuche=logik.AB_TEXT_VERSUCHE - 1)  # später noch einmal nachsehen
+                    else:
+                        sauber = logik.ab_text_sauber(erkannt)
+                        neu.update(stand="ok" if sauber else "leer", text=sauber, gekuerzt=gekuerzt)
+                except (FritzFehler, ValueError) as err:
+                    neu.update(stand="fehler")
+                    _LOGGER.debug("%s: Text der Nachricht %s nicht erkannt: %s", NAME, m.get("schluessel"), err)
+                if any(logik.ab_text_schluessel(x) == k for x in self.ab["nachrichten"]):
+                    texte[k] = neu
+                    self._fertig()
+        finally:
+            self._ab_text_laeuft = False
 
     def _ab_nachricht(self, tam: int, nr: int) -> dict[str, Any] | None:
         return next((m for m in self.ab["nachrichten"] if m["tam"] == tam and m["index"] == nr), None)
@@ -1135,12 +1233,30 @@ class FritzKern:
                 eintrag["datei"] = f"{AB_URL}/{m['tam']}/{m['index']}"
                 eintrag["datei_text"] = "Nachricht anhören"
                 eintrag["datei_icon"] = "mdi:play-circle-outline"
-        aus["anzahl"] = {"rueckrufe": len(gruppe["eintraege"])}
+        ab = logik.ab_gruppe((self.ansicht.get("ab") or {}).get("nachrichten") or [], self._jetzt(),
+                             bool(self.e.get("ab_text", True)))
+        aus["anzahl"] = {"rueckrufe": len(gruppe["eintraege"]), "ab": len(ab["eintraege"])}
         if not logik.ja(d.get("nur_anzahl")):
-            aus["gruppen"] = [gruppe]
+            aus["gruppen"] = [gruppe, ab]  # „ab“ steht im Assistenten trotzdem ganz oben (oben: true, ab Assistent 1.111.0)
         return aus
 
+    async def _assistent_ab(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Nachricht auf dem Anrufbeantworter aus dem peBs Assistent: löschen, als gehört oder neu markieren."""
+        aktion = str(d.get("aktion") or "")
+        if aktion not in ("loeschen", "gelesen", "neu"):
+            return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
+        kennung, _, zeit_n = str(d.get("id") or "").partition("|")
+        m = next((x for x in self.ab["nachrichten"] if x["schluessel"] == kennung and (x.get("zeit") or "") == zeit_n), None)
+        if m is None:  # inzwischen gelöscht oder die Nummer gehört jetzt einer anderen Nachricht
+            return {"ok": False, "fehler": "Diese Nachricht liegt nicht mehr in der FRITZ!Box."}
+        try:
+            return await self._ab_dienst({"aktion": "ungelesen" if aktion == "neu" else aktion, "tam": m["tam"], "index": m["index"]})
+        except ServiceValidationError as err:
+            return {"ok": False, "fehler": str(err)}
+
     async def _assistent_entscheiden(self, d: dict[str, Any]) -> dict[str, Any]:
+        if str(d.get("gruppe") or "") == "ab":
+            return await self._assistent_ab(d)
         if str(d.get("gruppe") or "rueckrufe") != "rueckrufe":
             return {"ok": False, "fehler": f"Unbekannte Gruppe „{d.get('gruppe')}“."}
         aktion = str(d.get("aktion") or "")
@@ -1279,7 +1395,9 @@ class FritzKern:
                                    "tel": logik.tel_link(m.get("norm")),
                                    "url": f"{AB_URL}/{m['tam']}/{m['index']}",
                                    "fuer_namen": logik.person_namen(e, z["fuer"]), "anruf": k,
-                                   "rueckruf": rid, "rueckruf_status": status_rr.get(rid or "")})
+                                   "rueckruf": rid, "rueckruf_status": status_rr.get(rid or ""),
+                                   **logik.ab_text_anzeige((d.get("ab_texte") or {}).get(logik.ab_text_schluessel(m)),
+                                                           bool(e.get("ab_text", True)))})
         heute = jetzt.date().isoformat()
         fritz = self.status.get("fritz") or {}
         self.ansicht = {

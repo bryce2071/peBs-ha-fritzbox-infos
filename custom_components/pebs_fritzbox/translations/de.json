@@ -137,6 +137,10 @@
           "name": "Im peBs Assistent",
           "description": "Offene Rückrufe im peBs Assistent unter Zu entscheiden zeigen."
         },
+        "ab_text": {
+          "name": "Nachrichten als Text",
+          "description": "Nachrichten auf dem Anrufbeantworter von der Spracherkennung von Home Assistant mitschreiben lassen."
+        },
         "monitor": {
           "name": "Anrufmonitor",
           "description": "Anrufmonitor der FRITZ!Box nutzen (Meldung Sekunden nach dem Auflegen)."

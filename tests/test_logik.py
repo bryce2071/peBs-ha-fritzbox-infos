@@ -26,6 +26,8 @@ from conftest import (
     zeit,
 )
 
+import pytest
+
 from custom_components.pebs_fritzbox import logik
 
 
@@ -439,3 +441,44 @@ def test_anrufbeantworter_ohne_nachricht():
     assert not r20["nachricht"] and r22["nachricht"] and alt["nachricht"]
     assert logik.titel_text(r20, "neu") == "📞 Anruf beim Anrufbeantworter"
     assert logik.ab_abgleichen(d, nachrichten) == []  # zweiter Lauf ändert nichts
+
+
+def test_wav_fuer_sprache():
+    import array
+    import struct
+
+    def wav(werte, rate, kanaele=1):
+        roh = array.array("h", werte).tobytes()
+        kopf = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(roh), b"WAVE", b"fmt ", 16, 1, kanaele, rate,
+                           rate * 2 * kanaele, 2 * kanaele, 16, b"data", len(roh))
+        return kopf + roh
+
+    toene, gekuerzt = logik.wav_fuer_sprache(wav([1, 2, 3, 4], 16000))
+    assert array.array("h", toene).tolist() == [1, 2, 3, 4] and not gekuerzt
+    toene, _ = logik.wav_fuer_sprache(wav([0, 100, 200], 8000))  # 8 kHz → 16 kHz, dazwischen gemittelt
+    assert array.array("h", toene).tolist() == [0, 50, 100, 150, 200, 200]
+    toene, _ = logik.wav_fuer_sprache(wav([10, 30, -10, -30], 16000, kanaele=2))  # zwei Kanäle → einer
+    assert array.array("h", toene).tolist() == [20, -20]
+    toene, gekuerzt = logik.wav_fuer_sprache(wav([7] * (16000 * (logik.SPRACHE_MAX_S + 2)), 16000))
+    assert gekuerzt and len(toene) == 2 * 16000 * logik.SPRACHE_MAX_S
+    with pytest.raises(ValueError):
+        logik.wav_fuer_sprache(b"kein wav")
+
+
+def test_nachricht_text_stand_und_gruppe():
+    jetzt = zeit(12, 12, 0)
+    assert logik.ab_text_faellig(None, jetzt) and not logik.ab_text_faellig({"stand": "ok"}, jetzt)
+    fehler = {"stand": "fehler", "versuche": 1, "zeit": logik.iso(zeit(12, 11, 55))}
+    assert not logik.ab_text_faellig(fehler, jetzt) and logik.ab_text_faellig(fehler, zeit(12, 12, 30))
+    assert not logik.ab_text_faellig({**fehler, "versuche": logik.AB_TEXT_VERSUCHE}, zeit(12, 13, 0))
+    assert logik.ab_text_anzeige(None, False)["text_stand"] == "aus"
+    lang = logik.ab_text_anzeige({"stand": "ok", "text": "Hallo", "gekuerzt": True}, True)
+    assert lang["text"] == "Hallo" and "ersten" in lang["text_hinweis"]
+    m = {"schluessel": "0-3", "zeit": "2026-12-12T11:20:00+01:00", "neu": False, "wer": "Oma", "dauer_min": 2,
+         "fuer_namen": ["Anna"], "url": "/api/pebs_fritzbox/ab/0/3", "text": "", "text_hinweis": "Kein Text erkannt – bitte anhören."}
+    g = logik.ab_gruppe([m], jetzt, True)
+    e = g["eintraege"][0]
+    assert g["oben"] is True and e["id"] == "0-3|2026-12-12T11:20:00+01:00"
+    assert e["unter"] == "schon gehört · heute 11:20 Uhr · 2 Min. · für Anna" and e["hinweis"] == m["text_hinweis"]
+    assert [a["key"] for a in e["aktionen"]] == ["loeschen", "neu"]
+    assert "<" not in str(g) and "{" not in g["text"]

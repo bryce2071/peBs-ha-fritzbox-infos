@@ -73,6 +73,7 @@ STANDARD = {
     "auto_erledigt": True,
     "ablauf_tage": 7,
     "assistent": True,
+    "ab_text": True,  # ab 1.11.0: Nachrichten auf dem Anrufbeantworter als Text (Spracherkennung von Home Assistant)
     "mail_konto": "",
     "link": "",
     "erster_import_h": 24,
@@ -555,6 +556,137 @@ def ab_abgleichen(daten: dict[str, Any], nachrichten: list[dict[str, Any]]) -> l
         elif bekannt and len(bekannt) == len(schluessel):
             r["nachricht"] = False
     return dazu
+
+
+# ---------------------------------------------------------------- Nachricht als Text (ab 1.11.0)
+
+SPRACHE_HZ = 16000
+SPRACHE_MAX_S = 58  # der Dienst von Home Assistant Cloud nimmt rund eine Minute am Stück
+AB_TEXT_MAX = 1500
+AB_TEXT_VERSUCHE = 3
+AB_TEXT_PAUSE_MIN = 15
+AB_TEXT_STAND = {"ok": "", "leer": "Kein Text erkannt – bitte anhören.", "fehler": "Text konnte nicht erkannt werden – bitte anhören.",
+                 "ohne": "Keine Spracherkennung in Home Assistant eingerichtet.", "laeuft": "Text wird erkannt …"}
+
+
+def ab_text_schluessel(nachricht: dict[str, Any]) -> str:
+    """Kennung einer Nachricht für ihren Text – mit der Zeit, weil die FRITZ!Box Nummern neu vergibt."""
+    return f"{nachricht.get('tam')}-{nachricht.get('index')}|{nachricht.get('zeit') or ''}"
+
+
+def wav_fuer_sprache(wav: bytes) -> tuple[bytes, bool]:
+    """16-Bit-PCM-WAV → rohe Töne für die Spracherkennung: mono, 16 kHz, höchstens SPRACHE_MAX_S Sekunden.
+    Zurück: (Töne, gekürzt). ValueError, wenn es kein 16-Bit-PCM-WAV ist."""
+    import array  # noqa: PLC0415
+    import struct  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise ValueError("kein WAV")
+    pos, fmt, roh = 12, None, b""
+    while pos + 8 <= len(wav):
+        kennung, groesse = wav[pos:pos + 4], struct.unpack("<I", wav[pos + 4:pos + 8])[0]
+        inhalt = wav[pos + 8:pos + 8 + groesse]
+        if kennung == b"fmt " and len(inhalt) >= 16:
+            fmt = struct.unpack("<HHIIHH", inhalt[:16])
+        elif kennung == b"data" and fmt:
+            roh = inhalt
+            break
+        pos += 8 + groesse + (groesse & 1)
+    if not fmt or fmt[0] != 1 or fmt[5] != 16 or not fmt[2] or not fmt[1]:
+        raise ValueError("kein 16-Bit-PCM")
+    kanaele, rate = fmt[1], fmt[2]
+    werte = array.array("h")
+    werte.frombytes(roh[:len(roh) - len(roh) % (2 * kanaele)])
+    if sys.byteorder != "little":
+        werte.byteswap()
+    if kanaele > 1:
+        werte = array.array("h", (sum(werte[i:i + kanaele]) // kanaele for i in range(0, len(werte), kanaele)))
+    hoechstens = SPRACHE_MAX_S * rate
+    gekuerzt = len(werte) > hoechstens
+    if gekuerzt:
+        werte = werte[:hoechstens]
+    if rate != SPRACHE_HZ and werte:
+        n = max(1, len(werte) * SPRACHE_HZ // rate)
+        letzter = len(werte) - 1
+        neu = array.array("h", bytes(2 * n))
+        for i in range(n):
+            x = i * rate / SPRACHE_HZ
+            j = int(x)
+            a = werte[min(j, letzter)]
+            neu[i] = int(a + (werte[min(j + 1, letzter)] - a) * (x - j))
+        werte = neu
+    if sys.byteorder != "little":
+        werte.byteswap()
+    return werte.tobytes(), gekuerzt
+
+
+def ab_text_sauber(wert: Any) -> str:
+    return text(" ".join(str(wert or "").split()), AB_TEXT_MAX)
+
+
+def ab_text_faellig(eintrag: dict[str, Any] | None, jetzt: datetime) -> bool:
+    """Soll der Text dieser Nachricht (noch einmal) erkannt werden?"""
+    if not eintrag:
+        return True
+    if eintrag.get("stand") in ("ok", "leer"):
+        return False
+    if int(eintrag.get("versuche") or 0) >= AB_TEXT_VERSUCHE:
+        return False
+    letzter = zeit(eintrag.get("zeit"))
+    return letzter is None or jetzt - letzter >= timedelta(minutes=AB_TEXT_PAUSE_MIN)
+
+
+def ab_text_anzeige(eintrag: dict[str, Any] | None, an: bool) -> dict[str, str]:
+    """Text und Stand einer Nachricht für Karte und Assistent."""
+    if not an:
+        return {"text": "", "text_stand": "aus", "text_hinweis": ""}
+    if not eintrag:
+        return {"text": "", "text_stand": "laeuft", "text_hinweis": AB_TEXT_STAND["laeuft"]}
+    stand = str(eintrag.get("stand") or "fehler")
+    hinweis = AB_TEXT_STAND.get(stand, "")
+    if stand == "ok" and eintrag.get("gekuerzt"):
+        hinweis = f"Nur die ersten {SPRACHE_MAX_S} Sekunden als Text – der Rest nur zum Anhören."
+    if stand == "fehler" and int(eintrag.get("versuche") or 0) < AB_TEXT_VERSUCHE:
+        hinweis = "Text noch nicht erkannt – wird noch einmal versucht."
+    return {"text": str(eintrag.get("text") or ""), "text_stand": stand, "text_hinweis": hinweis}
+
+
+def ab_gruppe(nachrichten: list[dict[str, Any]], jetzt: datetime, text_an: bool) -> dict[str, Any]:
+    """Gruppe „Anrufbeantworter“ für den peBs Assistent – steht dort ganz oben (`oben`).
+    `nachrichten` = Nachrichten der Ansicht (mit wer, fuer_namen, url, text …)."""
+    eintraege = []
+    for m in nachrichten:
+        unter = ["neu" if m.get("neu") else "schon gehört", f"{kurz_zeit(zeit(m.get('zeit')), jetzt)} Uhr"]
+        if m.get("dauer_min"):
+            unter.append(f"{m['dauer_min']} Min.")
+        fuer = namen_text(m.get("fuer_namen") or [])
+        if fuer:
+            unter.append(f"für {fuer}")
+        hinweis = f"„{m['text']}“" if m.get("text") else ""
+        if m.get("text_hinweis"):
+            hinweis = f"{hinweis}\n{m['text_hinweis']}".strip()
+        aktionen = [{"key": "loeschen", "name": "In der FRITZ!Box löschen", "icon": "mdi:delete-outline",
+                     "frage": "Nachricht in der FRITZ!Box löschen? Sie ist danach auch dort weg."}]
+        aktionen.append({"key": "gelesen", "name": "Als gehört markieren", "icon": "mdi:email-open-outline"}
+                        if m.get("neu") else {"key": "neu", "name": "Als neu markieren", "icon": "mdi:email-outline"})
+        eintraege.append({
+            "id": f"{m.get('schluessel')}|{m.get('zeit') or ''}", "datum": (m.get("zeit") or "")[:10],
+            "titel": f"Nachricht von {m.get('wer') or 'Unbekannt'}", "unter": " · ".join(unter), "hinweis": hinweis,
+            "datei": m.get("url"), "datei_text": "Nachricht anhören", "datei_icon": "mdi:play-circle-outline",
+            "aktionen": aktionen,
+            "schluessel": f"fritz-ab-{m.get('schluessel')}-{m.get('zeit') or ''}",
+        })
+    return {
+        "key": "ab", "oben": True, "titel": "Nachrichten auf dem Anrufbeantworter", "icon": "mdi:voicemail",
+        "text": ("Alle Nachrichten, die gerade auf dem Anrufbeantworter der FRITZ!Box liegen – die neueste zuerst.\n"
+                 + ("Der Text in Anführungszeichen ist das Gesprochene, von der Spracherkennung von Home Assistant "
+                    "mitgeschrieben – Namen und Zahlen können falsch sein, im Zweifel anhören.\n" if text_an else "")
+                 + "„Nachricht anhören“ spielt sie hier ab und markiert sie in der FRITZ!Box als gehört.\n"
+                 "„In der FRITZ!Box löschen“ fragt nach und löscht sie dann auch dort; der Rückruf dazu bleibt offen.\n"
+                 "„Als gehört markieren“ lässt die Anzeige „neue Nachricht“ an den Telefonen verschwinden."),
+        "leer": "Keine Nachrichten auf dem Anrufbeantworter.", "eintraege": eintraege, "verworfen": [],
+    }
 
 
 _ALAW: list[int] = []
@@ -1158,7 +1290,7 @@ def einstellungen_pruefen(neu: dict[str, Any], alt: dict[str, Any]) -> tuple[dic
                 e[k] = f"{int(h):02d}:{m}"
             else:
                 fehler.append(f"{'Ruhezeit von' if k == 'ruhe_von' else 'Ruhezeit bis'}: Uhrzeit wie 22:00.")
-    for k in ("monitor", "ruhe_an", "auto_erledigt", "assistent"):
+    for k in ("monitor", "ruhe_an", "auto_erledigt", "assistent", "ab_text"):
         if k in neu:
             e[k] = ja(neu[k])
     if "mail_konto" in neu:

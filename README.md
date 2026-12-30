@@ -31,6 +31,10 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
   dem Auflegen; dazu das Ereignis `pebs_fritzbox_klingelt`, solange es klingelt. Ohne ihn wird die Anrufliste
   regelmäßig geholt (Standard jede Minute).
 - **Über die FRITZ!Box wählen** (Wählhilfe): die Box klingelt dein Telefon an und wählt nach dem Abnehmen.
+- **Nachricht als Text** (ab 1.11.0): Was auf den Anrufbeantworter gesprochen wurde, steht als Text unter der
+  Nachricht – mitgeschrieben von der Spracherkennung von Home Assistant (z. B. Home Assistant Cloud; die Aufnahme geht
+  dafür an diesen Dienst, abschaltbar in den Einstellungen). Im peBs Assistent (ab 1.111.0) stehen die Nachrichten
+  damit ganz oben: Text lesen, anhören, in der FRITZ!Box löschen.
 - **Anrufbeantworter – mit oder ohne Nachricht** (ab 1.10.1): Geht der Anrufbeantworter ran und der Anrufer legt bei
   der Ansage auf, steht am Anruf „keine Nachricht hinterlassen“ – als Nachricht zählt nur, was wirklich als Aufnahme
   in der FRITZ!Box liegt (die FRITZ!Box schreibt auch ohne Aufnahme „1 Min.“).

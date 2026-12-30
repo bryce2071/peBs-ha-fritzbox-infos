@@ -56,6 +56,9 @@ einstellungen:
     assistent:
       selector:
         boolean:
+    ab_text:
+      selector:
+        boolean:
     monitor:
       selector:
         boolean:
