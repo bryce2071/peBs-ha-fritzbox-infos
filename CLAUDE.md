@@ -288,8 +288,8 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   man die Abschnitte sieht. Die aufklappbaren Zeilen bekommen den Doppelpfeil, reagieren auf ganzer Breite und lassen
   sich oben und unten schließen.
 - Überschriften: `.pl-titel` ist ein Balken von Rand zu Rand (`margin: … -12px`, hebt den Innenabstand von `.pl-inhalt`
-  auf), Farbe `--pl-kopf` – in den Erklärungen 17 % Grün, im grauen Bereich 11 % Schrift. Die Stufen sind: Grund 9 %,
-  Überschrift 17 %, Zeilen zum Schließen 24 %. Die erste Überschrift schließt ohne Lücke an die Zeile oben an.
+  auf), Farbe `--pl-kopf` – seit 1.13.2 in den Erklärungen 46 % Grün, im grauen Bereich 28 % Schrift (siehe „Kräftigere
+  Balken“). Die erste Überschrift schließt ohne Lücke an die Zeile oben an.
 - Auf- und Zuklappen: gemeinsamer Baustein `PebsKlappen` (unverändert aus peBs News 1.10.0, steht vor „Auswahllisten von
   A bis Z“), eingebunden mit `PebsKlappen.anbinden(this.shadowRoot)`. Er gilt von selbst für jedes `<details>` – hier
   die Erklärungen (`_erkl`) und „Zuletzt gesendet“ (`details.abschnitt`): Doppelpfeil rechts (`summary::after`), Zeile
@@ -316,3 +316,16 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Tests: Block „Einstellungen übersichtlicher“ in
   `tests/karte_test.mjs`. Nur mit den Tests geprüft, im echten Home Assistant vom Nutzer noch nicht angesehen.
 - Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich so übernehmen (Regel für alle peBs-Karten).
+
+## Kräftigere Balken (ab 1.13.2)
+
+- Wunsch des Nutzers (30.12.2026, mit Bildschirmfoto der Erklärungen in 1.13.1, „Zum Reiter „Anrufliste““ und
+  „Allgemein“ eingekreist): Die Überschriften „deutlich dunkler“, damit es „wirklich richtige Balken sind, die den
+  Bereich so richtig unterbrechen“. 17 % Grün hob sich vom Grund (9 %) kaum ab.
+- `--pl-kopf` jetzt: Erklärungen 46 % Grün (vorher 17 %), Einstellungen 28 % Schriftfarbe (vorher 11 %) – beides mit
+  dem Kartenhintergrund gemischt, damit helles und dunkles Design passen. Die Schrift bleibt `--ink`, jetzt fett (700).
+- Stufen in den Erklärungen: Grund 9 %, Zeilen zum Schließen 24 %, Überschrift 46 %. Die Überschrift ist damit das
+  Dunkelste im Bereich – nicht wieder unter die Zeilen zum Schließen setzen (Test „Kräftigere Balken“).
+- Gilt über dieselbe Variable auch für die Überschriften der Einstellungen (`h4` in `#einst-inhalt`).
+- Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Nur mit den Tests geprüft; ob die Stärke passt, sagt der Nutzer.
+- Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich mit diesen Werten übernehmen.

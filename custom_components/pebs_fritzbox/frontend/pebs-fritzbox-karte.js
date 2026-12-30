@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.13.1";
+const VERSION = "1.13.2";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -3262,9 +3262,10 @@ class PebsFritzKarte extends HTMLElement {
     return this._erkl("ei-zeichen", "Fragezeichen und Zahnrad (neu in 1.12)", `<ul>
       <li><b>Zahnrad</b> (oben rechts über der Karte): öffnet direkt darunter alle Einstellungen – grau mit orangem Rand. Den Reiter „Einstellungen“ gibt es nicht mehr. Ein Punkt am Zahnrad heißt: Es gibt Änderungen, die noch nicht gespeichert sind.</li>
       <li><b>Fragezeichen</b> (links daneben): öffnet alle Erklärungen – grün umrandet. Gezeigt wird, was zum Reiter gehört, den du gerade offen hast; sind die Einstellungen offen, steht ihre Erklärung zuerst.</li>
-      <li><b>Abschnitte (neu in 1.13):</b> Die Erklärungen sind in Abschnitte geteilt – „Zu den Einstellungen“, „Zum Reiter …“ und „Allgemein“. Jede dieser Überschriften steht auf einem durchgehenden, etwas dunkleren Balken, damit du Anfang und Ende gleich siehst.</li>
+      <li><b>Abschnitte (neu in 1.13):</b> Die Erklärungen sind in Abschnitte geteilt – „Zu den Einstellungen“, „Zum Reiter …“ und „Allgemein“. Jede dieser Überschriften steht auf einem durchgehenden Balken, damit du Anfang und Ende gleich siehst.</li>
       <li><b>Auf- und Zuklappen (neu in 1.13):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Die Zeile reagiert auf ganzer Breite. Schließen geht oben mit einem Tipp auf die offene Überschrift oder unten auf die Zeile „Zuklappen“ (ebenfalls ganze Breite). Das gilt auch für „Zuletzt gesendet“ in den Einstellungen.</li>
-      <li><b>Einstellungen übersichtlicher (neu in 1.13.1):</b> Jede Überschrift in den Einstellungen („Wer bekommt Meldungen?“, „Zuordnung“, „Was wird gemeldet?“ …) steht auf einem durchgehenden, etwas dunkleren Balken. Jede Person hat einen kräftigeren, dunkleren Rahmen, damit du siehst, wo sie anfängt und aufhört. In der Zuordnung stehen die Namen zum Antippen direkt neben der ersten Spalte, in allen Tabellen an derselben Stelle.</li>
+      <li><b>Einstellungen übersichtlicher (neu in 1.13.1):</b> Jede Überschrift in den Einstellungen („Wer bekommt Meldungen?“, „Zuordnung“, „Was wird gemeldet?“ …) steht auf einem durchgehenden Balken. Jede Person hat einen kräftigeren, dunkleren Rahmen, damit du siehst, wo sie anfängt und aufhört. In der Zuordnung stehen die Namen zum Antippen direkt neben der ersten Spalte, in allen Tabellen an derselben Stelle.</li>
+      <li><b>Kräftigere Balken (neu in 1.13.2):</b> Die Balken der Überschriften sind deutlich dunkler – in den Erklärungen kräftig grün, in den Einstellungen kräftig grau. So unterbrechen sie den Bereich klar, und du siehst sofort, wo ein Abschnitt aufhört und der nächste anfängt.</li>
       <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
       <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
@@ -3609,10 +3610,10 @@ class PebsFritzKarte extends HTMLElement {
       .pl-zu span { flex: 1; min-width: 0; } .pl-zu b { flex: none; font-size: 13px; padding: 0 6px; }
       .pl-zu.unten { justify-content: center; font-weight: 400; } .pl-zu.unten b { padding: 0 6px 0 0; }
       .pl-inhalt { padding: 6px 12px 8px; } .pl-mz:empty { display: none; } .pl-mz { border-top: 1px solid var(--rand); }
-      /* ab 1.13.0: Überschriften der Abschnitte als durchgehender, etwas dunklerer Balken (heller als die Zeilen zum Schließen) */
-      .pl { --pl-kopf: color-mix(in srgb, var(--primary-text-color) 11%, var(--card-background-color, var(--ha-card-background, #fff))); }
-      .pl-hilfe { --pl-kopf: color-mix(in srgb, var(--success-color, #43a047) 17%, var(--card-background-color, var(--ha-card-background, #fff))); }
-      .pl-titel { margin: 10px -12px 4px; padding: 5px 12px; background: var(--pl-kopf); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink); }
+      /* ab 1.13.0: Überschriften der Abschnitte als durchgehender Balken; ab 1.13.2 deutlich dunkler als Grund und Zeilen zum Schließen, damit sie den Bereich klar unterbrechen */
+      .pl { --pl-kopf: color-mix(in srgb, var(--primary-text-color) 28%, var(--card-background-color, var(--ha-card-background, #fff))); }
+      .pl-hilfe { --pl-kopf: color-mix(in srgb, var(--success-color, #43a047) 46%, var(--card-background-color, var(--ha-card-background, #fff))); }
+      .pl-titel { margin: 10px -12px 4px; padding: 6px 12px; background: var(--pl-kopf); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--ink); }
       .pl-hilfe .pl-inhalt { padding-top: 0; } .pl-hilfe [data-bteil]:first-child > .pl-titel { margin-top: 0; }
       /* ab 1.13.1: Einstellungen – Überschriften als Balken über die ganze Breite, Personen mit kräftigem Rahmen, Zuordnung mit schmaler erster Spalte */
       .pl-einst #einst-inhalt h4 { margin: 14px -12px 8px; padding: 6px 12px; background: var(--pl-kopf); font-size: 13.5px; }

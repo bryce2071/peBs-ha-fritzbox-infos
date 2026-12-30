@@ -57,7 +57,7 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
 - **Anrufbeantworter** – Nachrichten der FRITZ!Box mit *Anhören* (Spieler oben im Reiter), *Als gehört/neu markieren*,
   *Löschen* (in der FRITZ!Box) und *Alle abgehörten löschen*.
 - **Sperrliste** – die Rufsperren für ankommende Anrufe mit *Aufheben*, dazu ein Feld zum Sperren einer Nummer.
-- **Einstellungen** (seit 1.12.0 hinter dem Zahnrad oben rechts über der Karte, kein Reiter mehr; Erklärungen hinter dem Fragezeichen links daneben; seit 1.13.0 dort Überschriften als durchgehender Balken, jede aufklappbare Zeile mit Doppelpfeil, auf ganzer Breite antippbar und unten mit „Zuklappen“) – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
+- **Einstellungen** (seit 1.12.0 hinter dem Zahnrad oben rechts über der Karte, kein Reiter mehr; Erklärungen hinter dem Fragezeichen links daneben; seit 1.13.0 dort Überschriften als durchgehender Balken (seit 1.13.2 deutlich dunkler), jede aufklappbare Zeile mit Doppelpfeil, auf ganzer Breite antippbar und unten mit „Zuklappen“) – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
   festgelegte Nummern), was gemeldet wird, Erinnerung und Ruhezeit, Verbindung, zuletzt gesendete Meldungen.
 
 Offene Rückrufe zeigt die Karte nicht selbst: oben führt der Knopf „… Rückrufe offen“ in den peBs Assistent
