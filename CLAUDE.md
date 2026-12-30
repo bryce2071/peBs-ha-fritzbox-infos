@@ -342,3 +342,14 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   sagt der Nutzer (Ausweg: dunkle Schrift nur in `.pl-einst .pl-zu`).
 - Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich so übernehmen; „peBs Menü-Zahlen“ (www) hat noch die
   alte, etwas dunklere Zeile.
+
+## Einstellungen in Blau (ab 1.13.4)
+
+- Wunsch des Nutzers (30.12.2026, mit Bildschirmfoto der Einstellungen in 1.13.3): Umrahmung, Kopf- und Fußzeile der
+  Einstellungen nicht orange, sondern blau. Wo oben „orange“ für den Einstellungsbereich steht, gilt jetzt Blau.
+- `.pl { --pl-farbe: #1976d2 }` (vorher `--accent-color`), ebenso das offene Zahnrad (`.pl-knopf.einst.an`). Fester
+  Wert statt `--primary-color`: Weiß bleibt darauf in hellem und dunklem Design gut lesbar, und der Bereich hebt sich
+  von Links und Knöpfen in der Designfarbe ab. Die Erklärungen bleiben grün.
+- Orange bleibt: Punkt am Zahnrad (ungespeicherte Änderungen, `.pl-punkt`), Speicherleiste, orange Zahlen.
+- Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Nur mit den Tests geprüft, das Urteil des Nutzers steht aus.
+- Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich Blau nehmen; „peBs Menü-Zahlen“ (www) hat noch Orange.

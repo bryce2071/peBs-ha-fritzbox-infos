@@ -249,6 +249,7 @@ console.log("Einstellungen übersichtlicher: ok");
   assert.ok(kopfGruen >= 40 && kopfGruen >= grundGruen * 4, "Erklärungen: Balken deutlich dunkler als der Grund");
   assert.ok(kopfGrau >= 25 && kopfGrau >= grundGrau * 3, "Einstellungen: Balken deutlich dunkler als der Grund");
   assert.ok(/\.pl-zu \{[^}]*background: var\(--pl-farbe\)[^}]*color: #fff/.test(quelle), "Kopf- und Fußzeile: Rahmenfarbe, weiße Schrift");
+  assert.ok(/\.pl \{ --pl-farbe: #1976d2;/.test(quelle) && /\.pl-knopf\.einst\.an \{ color: #1976d2; \}/.test(quelle), "Einstellungen blau statt orange (ab 1.13.4)");
   assert.ok(!quelle.includes("--pl-zeile"), "keine eigene Farbe mehr für die Zeilen zum Schließen");
   const k = new Karte();
   k.setConfig({});

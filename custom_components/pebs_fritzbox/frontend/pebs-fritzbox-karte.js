@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.13.3";
+const VERSION = "1.13.4";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -3260,13 +3260,14 @@ class PebsFritzKarte extends HTMLElement {
 
   _erklBedienung() {
     return this._erkl("ei-zeichen", "Fragezeichen und Zahnrad (neu in 1.12)", `<ul>
-      <li><b>Zahnrad</b> (oben rechts über der Karte): öffnet direkt darunter alle Einstellungen – grau mit orangem Rand. Den Reiter „Einstellungen“ gibt es nicht mehr. Ein Punkt am Zahnrad heißt: Es gibt Änderungen, die noch nicht gespeichert sind.</li>
+      <li><b>Zahnrad</b> (oben rechts über der Karte): öffnet direkt darunter alle Einstellungen – grau mit blauem Rand. Den Reiter „Einstellungen“ gibt es nicht mehr. Ein Punkt am Zahnrad heißt: Es gibt Änderungen, die noch nicht gespeichert sind.</li>
       <li><b>Fragezeichen</b> (links daneben): öffnet alle Erklärungen – grün umrandet. Gezeigt wird, was zum Reiter gehört, den du gerade offen hast; sind die Einstellungen offen, steht ihre Erklärung zuerst.</li>
       <li><b>Abschnitte (neu in 1.13):</b> Die Erklärungen sind in Abschnitte geteilt – „Zu den Einstellungen“, „Zum Reiter …“ und „Allgemein“. Jede dieser Überschriften steht auf einem durchgehenden Balken, damit du Anfang und Ende gleich siehst.</li>
       <li><b>Auf- und Zuklappen (neu in 1.13):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Die Zeile reagiert auf ganzer Breite. Schließen geht oben mit einem Tipp auf die offene Überschrift oder unten auf die Zeile „Zuklappen“ (ebenfalls ganze Breite). Das gilt auch für „Zuletzt gesendet“ in den Einstellungen.</li>
       <li><b>Einstellungen übersichtlicher (neu in 1.13.1):</b> Jede Überschrift in den Einstellungen („Wer bekommt Meldungen?“, „Zuordnung“, „Was wird gemeldet?“ …) steht auf einem durchgehenden Balken. Jede Person hat einen kräftigeren, dunkleren Rahmen, damit du siehst, wo sie anfängt und aufhört. In der Zuordnung stehen die Namen zum Antippen direkt neben der ersten Spalte, in allen Tabellen an derselben Stelle.</li>
       <li><b>Kräftigere Balken (neu in 1.13.2):</b> Die Balken der Überschriften sind deutlich dunkler – in den Erklärungen kräftig grün, in den Einstellungen kräftig grau. So unterbrechen sie den Bereich klar, und du siehst sofort, wo ein Abschnitt aufhört und der nächste anfängt.</li>
-      <li><b>Kopf- und Fußzeile in der Rahmenfarbe (neu in 1.13.3):</b> Die Zeile ganz oben („Erklärungen“ bzw. „Einstellungen“) und die Zeile ganz unten zum Schließen haben dieselbe Farbe wie der Rahmen – grün bei den Erklärungen, orange bei den Einstellungen – mit weißer Schrift. So gehören sie sichtbar zum Rahmen, und die Balken der Überschriften dazwischen heben sich besser ab.</li>
+      <li><b>Kopf- und Fußzeile in der Rahmenfarbe (neu in 1.13.3):</b> Die Zeile ganz oben („Erklärungen“ bzw. „Einstellungen“) und die Zeile ganz unten zum Schließen haben dieselbe Farbe wie der Rahmen – grün bei den Erklärungen, blau bei den Einstellungen – mit weißer Schrift. So gehören sie sichtbar zum Rahmen, und die Balken der Überschriften dazwischen heben sich besser ab.</li>
+      <li><b>Einstellungen in Blau (neu in 1.13.4):</b> Rahmen, Kopf- und Fußzeile der Einstellungen und das offene Zahnrad sind blau statt orange. Orange bleibt für die Zahlen im Menü und für den Punkt am Zahnrad bei ungespeicherten Änderungen.</li>
       <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
       <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
@@ -3601,9 +3602,10 @@ class PebsFritzKarte extends HTMLElement {
       .pl-leiste { display: flex; justify-content: flex-end; align-items: center; gap: 2px; min-height: 32px; padding: 0 8px; }
       .pl-knopf { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--ink2); cursor: pointer; --mdc-icon-size: 20px; }
       .pl-knopf:hover, .pl-knopf:focus-visible { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); outline: none; }
-      .pl-knopf.einst.an { color: var(--accent-color, #ff9800); } .pl-knopf.hilfe.an { color: var(--success-color, #43a047); }
+      .pl-knopf.einst.an { color: #1976d2; } .pl-knopf.hilfe.an { color: var(--success-color, #43a047); }
       .pl-punkt { position: absolute; top: -2px; right: 4px; font-size: 20px; line-height: 1; color: var(--accent-color, #ff9800); }
-      .pl { --pl-farbe: var(--accent-color, #ff9800); --pl-grund: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, var(--ha-card-background, #fff)));
+      /* ab 1.13.4: Einstellungen blau statt orange (Rahmen, Kopf- und Fußzeile, offenes Zahnrad) – fester Wert, damit Weiß darauf gut lesbar bleibt */
+      .pl { --pl-farbe: #1976d2; --pl-grund: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, var(--ha-card-background, #fff)));
         margin: 0 8px 8px; border: 2px solid var(--pl-farbe); border-radius: 12px; overflow: hidden; background: var(--pl-grund); color: var(--ink); }
       .pl[hidden] { display: none; }
       .pl-hilfe { --pl-farbe: var(--success-color, #43a047); --pl-grund: color-mix(in srgb, var(--success-color, #43a047) 9%, var(--card-background-color, var(--ha-card-background, #fff))); }
