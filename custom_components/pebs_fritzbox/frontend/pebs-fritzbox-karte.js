@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.13.4";
+const VERSION = "1.13.5";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -3172,16 +3172,16 @@ class PebsFritzKarte extends HTMLElement {
     const nummern = d.eigene_nummern || [];
     const tb = d.telefonbuecher || [];
     const geraete = d.geraete || [];
-    const zeile = (titel, unter, art, key, ids) => `<tr><td>${titel}${unter ? `<br><small>${unter}</small>` : ""}</td><td class="zuord">${this._zuordChips(art, key, ids)}<small>${(ids || []).length ? "" : "alle / gemeinsam"}</small></td></tr>`;
+    const zeile = (titel, unter, art, key, ids) => `<tr><td>${titel}${unter ? `<br><small>${unter}</small>` : ""}</td><td><div class="zuord">${this._zuordChips(art, key, ids)}<small>${(ids || []).length ? "" : "alle / gemeinsam"}</small></div></td></tr>`;
     const tN = nummern.length ? nummern.map((n) => zeile(esc(n.anzeige), esc(n.name || ""), "nummern", n.nummer, (e.nummern || {})[n.nummer])).join("") : `<tr><td colspan="2"><small>Noch nicht gelesen.</small></td></tr>`;
     const tT = tb.length ? tb.map((b) => zeile(esc(b.name), `${b.anzahl} Kontakte`, "telefonbuecher", String(b.id), (e.telefonbuecher || {})[String(b.id)])).join("") : `<tr><td colspan="2"><small>Noch nicht gelesen.</small></td></tr>`;
     const tG = geraete.length ? geraete.map((g) => zeile(esc(g), "", "geraete", g, (e.geraete || {})[g])).join("") : `<tr><td colspan="2"><small>Erscheinen, sobald darauf telefoniert wurde.</small></td></tr>`;
-    const regeln = (d.regeln || []).map((r) => `<tr><td>${esc(r.anzeige)}${r.name ? `<br><small>${esc(r.name)}</small>` : ""}</td><td>${r.ignorieren ? `<span class="chip">nie melden</span>` : `immer an ${esc(namen(r.personen_namen))}`}</td><td><button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(r.nummer)}" data-loeschen="1" title="Regel löschen"><ha-icon icon="mdi:delete-outline"></ha-icon></button></td></tr>`).join("");
+    const regeln = (d.regeln || []).map((r) => `<tr><td>${esc(r.anzeige)}${r.name ? `<br><small>${esc(r.name)}</small>` : ""}</td><td><div class="zuord">${r.ignorieren ? `<span class="chip">nie melden</span>` : `<span>immer an ${esc(namen(r.personen_namen))}</span>`}<button type="button" class="knopf klein flach" data-aktion="regel" data-nummer="${esc(r.nummer)}" data-loeschen="1" title="Regel löschen"><ha-icon icon="mdi:delete-outline"></ha-icon></button></div></td></tr>`).join("");
     return `<h4><ha-icon icon="mdi:sitemap-outline"></ha-icon>Zuordnung <small>– wem gehört was? Ohne Auswahl gilt es für alle.</small></h4>
       <div class="tabelle-rahmen"><table class="tbl zu"><thead><tr><th>Eigene Rufnummern</th><th>gehört</th></tr></thead><tbody>${tN}</tbody></table></div>
       <div class="tabelle-rahmen"><table class="tbl zu"><thead><tr><th>Telefonbücher der FRITZ!Box</th><th>Kontakte von</th></tr></thead><tbody>${tT}</tbody></table></div>
       <div class="tabelle-rahmen"><table class="tbl zu"><thead><tr><th>Telefone</th><th>gehört</th></tr></thead><tbody>${tG}</tbody></table></div>
-      ${regeln ? `<div class="tabelle-rahmen"><table class="tbl zu zu3"><thead><tr><th>Festgelegte Nummern</th><th></th><th></th></tr></thead><tbody>${regeln}</tbody></table></div>` : ""}`;
+      ${regeln ? `<div class="tabelle-rahmen"><table class="tbl zu"><thead><tr><th>Festgelegte Nummern</th><th>Meldung</th></tr></thead><tbody>${regeln}</tbody></table></div>` : ""}`;
   }
 
   _meldenHtml(e) {
@@ -3265,6 +3265,7 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Abschnitte (neu in 1.13):</b> Die Erklärungen sind in Abschnitte geteilt – „Zu den Einstellungen“, „Zum Reiter …“ und „Allgemein“. Jede dieser Überschriften steht auf einem durchgehenden Balken, damit du Anfang und Ende gleich siehst.</li>
       <li><b>Auf- und Zuklappen (neu in 1.13):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Die Zeile reagiert auf ganzer Breite. Schließen geht oben mit einem Tipp auf die offene Überschrift oder unten auf die Zeile „Zuklappen“ (ebenfalls ganze Breite). Das gilt auch für „Zuletzt gesendet“ in den Einstellungen.</li>
       <li><b>Einstellungen übersichtlicher (neu in 1.13.1):</b> Jede Überschrift in den Einstellungen („Wer bekommt Meldungen?“, „Zuordnung“, „Was wird gemeldet?“ …) steht auf einem durchgehenden Balken. Jede Person hat einen kräftigeren, dunkleren Rahmen, damit du siehst, wo sie anfängt und aufhört. In der Zuordnung stehen die Namen zum Antippen direkt neben der ersten Spalte, in allen Tabellen an derselben Stelle.</li>
+      <li><b>Zuordnung in zwei festen Spalten (neu in 1.13.5):</b> Links steht immer die Bezeichnung (Rufnummer, Telefonbuch, Telefon, festgelegte Nummer), rechts der Inhalt – in jeder Tabelle beginnt die rechte Spalte bündig an derselben Stelle, auch die Überschriften „gehört“, „Kontakte von“ und „Meldung“. Bei den festgelegten Nummern steht der Papierkorb direkt hinter dem Text. Am Handy teilen sich die Spalten die Breite.</li>
       <li><b>Kräftigere Balken (neu in 1.13.2):</b> Die Balken der Überschriften sind deutlich dunkler – in den Erklärungen kräftig grün, in den Einstellungen kräftig grau. So unterbrechen sie den Bereich klar, und du siehst sofort, wo ein Abschnitt aufhört und der nächste anfängt.</li>
       <li><b>Kopf- und Fußzeile in der Rahmenfarbe (neu in 1.13.3):</b> Die Zeile ganz oben („Erklärungen“ bzw. „Einstellungen“) und die Zeile ganz unten zum Schließen haben dieselbe Farbe wie der Rahmen – grün bei den Erklärungen, blau bei den Einstellungen – mit weißer Schrift. So gehören sie sichtbar zum Rahmen, und die Balken der Überschriften dazwischen heben sich besser ab.</li>
       <li><b>Einstellungen in Blau (neu in 1.13.4):</b> Rahmen, Kopf- und Fußzeile der Einstellungen und das offene Zahnrad sind blau statt orange. Orange bleibt für die Zahlen im Menü und für den Punkt am Zahnrad bei ungespeicherten Änderungen.</li>
@@ -3594,7 +3595,7 @@ class PebsFritzKarte extends HTMLElement {
       .tabelle-rahmen { overflow-x: auto; margin: 4px 0 8px; }
       table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
       table.tbl th { text-align: left; font-size: 11px; color: var(--ink2); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--rand); white-space: nowrap; }
-      table.tbl td { padding: 5px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; } table.tbl td.zuord { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+      table.tbl td { padding: 5px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; } table.tbl .zuord { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
       ha-icon.mini { --mdc-icon-size: 14px; vertical-align: -2px; color: var(--ink2); }
       details.abschnitt { margin: 12px 0 4px; } details.abschnitt > summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; list-style: none; padding: 4px 0; } details.abschnitt > summary::-webkit-details-marker { display: none; }
       details.abschnitt > summary ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
@@ -3623,8 +3624,12 @@ class PebsFritzKarte extends HTMLElement {
       .pl-einst #einst-inhalt h4 { margin: 14px -12px 8px; padding: 6px 12px; background: var(--pl-kopf); font-size: 13.5px; }
       .pl-einst #einst-inhalt [data-bteil]:first-child > h4:first-child { margin-top: -6px; }
       .pl-einst .person-karte { border: 2px solid color-mix(in srgb, var(--primary-text-color) 38%, transparent); margin: 10px 0; }
-      table.tbl.zu th:first-child, table.tbl.zu td:first-child { width: min(300px, 46%); padding-right: 14px; }
-      table.tbl.zu3 th:nth-child(2), table.tbl.zu3 td:nth-child(2) { width: 1%; white-space: nowrap; padding-right: 14px; }
+      /* ab 1.13.5: feste Spalten – links die Bezeichnung (300 px, schmal 44 %), rechts der Inhalt, in jeder Tabelle an derselben Stelle.
+         Kein min()/calc() mit Prozent und kein display:flex an der Zelle selbst: beides setzt die Spaltenbreite außer Kraft. */
+      table.tbl.zu { table-layout: fixed; }
+      table.tbl.zu th:first-child, table.tbl.zu td:first-child { width: 300px; padding-right: 14px; overflow-wrap: anywhere; }
+      table.tbl.zu th, table.tbl.zu td { white-space: normal; }
+      @media (max-width: 700px) { table.tbl.zu th:first-child, table.tbl.zu td:first-child { width: 44%; } }
       .pl details.erkl { margin: 0; padding: 0; border-top: 0; } .pl details.erkl summary { font-size: 14px; color: var(--ink); padding-top: 8px; padding-bottom: 8px; } .pl .erkl-text { font-size: 13.5px; }
       .pl details.erkl + details.erkl { margin-top: 0; border-top: 1px solid color-mix(in srgb, var(--pl-farbe) 18%, transparent); }
       .pl .speicherleiste { background: var(--pl-grund); }

@@ -228,12 +228,23 @@ console.log("Überschriften und Auf-/Zuklappen: ok");
 {
   assert.ok(/\.pl-einst #einst-inhalt h4 \{[^}]*margin: 14px -12px[^}]*background: var\(--pl-kopf\)/.test(quelle), "Überschriften der Einstellungen: Balken über die ganze Breite");
   assert.ok(/\.pl-einst \.person-karte \{[^}]*border: 2px solid/.test(quelle), "Personen: Rahmen 2 px");
-  assert.ok(/table\.tbl\.zu th:first-child, table\.tbl\.zu td:first-child \{[^}]*width: min\(300px, 46%\)/.test(quelle), "Zuordnung: erste Spalte schmal");
+  // ab 1.13.5: feste Spalten – kein min()/calc() mit Prozent und keine Zelle mit display:flex (beides hebt die Spaltenbreite auf)
+  assert.ok(/table\.tbl\.zu \{ table-layout: fixed; \}/.test(quelle), "Zuordnung: feste Spalten");
+  assert.ok(/table\.tbl\.zu th:first-child, table\.tbl\.zu td:first-child \{[^}]*width: 300px;/.test(quelle), "Zuordnung: erste Spalte 300 px");
+  assert.ok(!/table\.tbl\.zu[^{]*\{[^}]*width: (min|calc)\(/.test(quelle), "Zuordnung: Breite ohne min()/calc()");
+  assert.ok(!/td\.zuord \{[^}]*display: flex/.test(quelle), "Zelle selbst ist kein Flex-Kasten");
   const k = new Karte();
   k.setConfig({});
   k._hass = hass; k._uhr = karte._uhr; k._d = ansicht;
   const z = k._zuordnungHtml(k._ent(), ansicht);
   assert.equal((z.match(/<table class="tbl zu/g) || []).length, (z.match(/<table /g) || []).length, "alle Tabellen der Zuordnung gekennzeichnet");
+  assert.ok(!z.includes('<td class="zuord"') && !z.includes("zu3"), "Zuordnung: Inhalt in einem Kasten in der Zelle, keine dritte Spalte");
+  for (const t of z.match(/<table class="tbl zu[\s\S]*?<\/table>/g) || []) {
+    assert.equal((t.match(/<th[ >]/g) || []).length, 2, "Zuordnung: jede Tabelle hat genau zwei Spalten");
+    for (const r of (t.match(/<tr>[\s\S]*?<\/tr>/g) || []).slice(1)) assert.ok((r.match(/<td[ >]/g) || []).length === 2 || r.includes('colspan="2"'), "Zuordnung: jede Zeile hat zwei Zellen");
+  }
+  k._einstAuf = true;
+  assert.ok(html(k._hilfeTeile()).includes("Zuordnung in zwei festen Spalten (neu in 1.13.5)"), "feste Spalten in der Hilfe erklärt");
   k._einstAuf = true;
   assert.ok(html(k._hilfeTeile()).includes("Einstellungen übersichtlicher (neu in 1.13.1)"), "in der Hilfe erklärt");
 }

@@ -310,9 +310,9 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Überschriften: jedes `h4` in `#einst-inhalt` ist ein Balken von Rand zu Rand (`margin: … -12px`, Farbe `--pl-kopf`
   wie `.pl-titel` in den Erklärungen). `h4` außerhalb der Einstellungen (Reiter „Sperrliste“) bleibt, wie es ist.
 - Personen: `.pl-einst .person-karte` mit 2 px Rahmen, 38 % der Schriftfarbe (vorher 1 px `--rand`).
-- Zuordnung: die Tabellen tragen `tbl zu` (Festgelegte Nummern zusätzlich `zu3`); erste Spalte `min(300px, 46%)`,
-  damit die zweite in allen Tabellen an derselben Stelle direkt daneben beginnt. Neue Tabellen in der Zuordnung
-  ebenso kennzeichnen.
+- Zuordnung: die Tabellen tragen `tbl zu`; die Spaltenbreite von 1.13.1 (`min(300px, 46%)`) wirkte im Browser nicht –
+  seit 1.13.5 feste Spalten, siehe „Zuordnung in zwei festen Spalten“. Neue Tabellen in der Zuordnung ebenso
+  kennzeichnen.
 - Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Tests: Block „Einstellungen übersichtlicher“ in
   `tests/karte_test.mjs`. Nur mit den Tests geprüft, im echten Home Assistant vom Nutzer noch nicht angesehen.
 - Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich so übernehmen (Regel für alle peBs-Karten).
@@ -353,3 +353,23 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Orange bleibt: Punkt am Zahnrad (ungespeicherte Änderungen, `.pl-punkt`), Speicherleiste, orange Zahlen.
 - Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Nur mit den Tests geprüft, das Urteil des Nutzers steht aus.
 - Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich Blau nehmen; „peBs Menü-Zahlen“ (www) hat noch Orange.
+
+## Zuordnung in zwei festen Spalten (ab 1.13.5)
+
+- Wunsch des Nutzers (30.12.2026, 19:06, mit Bildschirmfoto der Zuordnung in 1.13.3): Die Spalten stimmten noch nicht –
+  „gehört“, „Kontakte von“ und die Angaben der festgelegten Nummern begannen in jeder Tabelle weiter rechts
+  (treppenartig). Links soll die Überschrift bzw. Bezeichnung stehen, rechts der Inhalt, in jeder Reihe linksbündig
+  an derselben Stelle der zweiten Spalte.
+- Ursache: Die Regel aus 1.13.1 hatte keine Wirkung. Im Browser gilt eine Spaltenbreite mit `min()`/`calc()` und
+  Prozent als `auto`, und `td.zuord` war selbst ein Flex-Kasten (`display: flex`) und damit keine Tabellenzelle mehr.
+  Die Tests mit dem Ersatz-DOM konnten das nicht sehen.
+- Jetzt: `table.tbl.zu { table-layout: fixed }`, erste Spalte fest `300px` (bis 700 px Bildbreite `44%`), die zweite
+  nimmt den Rest. Der Inhalt der zweiten Zelle steht in `<div class="zuord">` (Flex-Kasten **in** der Zelle). Alle vier
+  Tabellen haben genau zwei Spalten; „Festgelegte Nummern“ hat die Überschrift „Meldung“, der Papierkorb steht direkt
+  hinter dem Text in derselben Zelle (`zu3` gibt es nicht mehr).
+- Regel für weitere Tabellen dieser Art (auch in anderen peBs-Karten): nie `display: flex` auf `td`/`th`, keine
+  Spaltenbreite mit `min()`/`calc()` + Prozent; feste Spalten mit `table-layout: fixed`.
+- Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Tests: Block „Einstellungen übersichtlicher“ in
+  `tests/karte_test.mjs`. Zusätzlich im echten Browser (Chrome) mit dem Stil der Karte nachgemessen: zweite Spalte in
+  allen vier Tabellen an derselben Stelle (Breite 2100 und 1000: 300 px, Breite 400: 44 %), kein Überlauf. Im echten
+  Home Assistant vom Nutzer noch nicht angesehen.
