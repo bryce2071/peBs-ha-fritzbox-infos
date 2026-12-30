@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.13.2";
+const VERSION = "1.13.3";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -3266,6 +3266,7 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Auf- und Zuklappen (neu in 1.13):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil – nach unten heißt: lässt sich aufklappen, nach oben: ist offen. Die Zeile reagiert auf ganzer Breite. Schließen geht oben mit einem Tipp auf die offene Überschrift oder unten auf die Zeile „Zuklappen“ (ebenfalls ganze Breite). Das gilt auch für „Zuletzt gesendet“ in den Einstellungen.</li>
       <li><b>Einstellungen übersichtlicher (neu in 1.13.1):</b> Jede Überschrift in den Einstellungen („Wer bekommt Meldungen?“, „Zuordnung“, „Was wird gemeldet?“ …) steht auf einem durchgehenden Balken. Jede Person hat einen kräftigeren, dunkleren Rahmen, damit du siehst, wo sie anfängt und aufhört. In der Zuordnung stehen die Namen zum Antippen direkt neben der ersten Spalte, in allen Tabellen an derselben Stelle.</li>
       <li><b>Kräftigere Balken (neu in 1.13.2):</b> Die Balken der Überschriften sind deutlich dunkler – in den Erklärungen kräftig grün, in den Einstellungen kräftig grau. So unterbrechen sie den Bereich klar, und du siehst sofort, wo ein Abschnitt aufhört und der nächste anfängt.</li>
+      <li><b>Kopf- und Fußzeile in der Rahmenfarbe (neu in 1.13.3):</b> Die Zeile ganz oben („Erklärungen“ bzw. „Einstellungen“) und die Zeile ganz unten zum Schließen haben dieselbe Farbe wie der Rahmen – grün bei den Erklärungen, orange bei den Einstellungen – mit weißer Schrift. So gehören sie sichtbar zum Rahmen, und die Balken der Überschriften dazwischen heben sich besser ab.</li>
       <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
       <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
@@ -3602,13 +3603,14 @@ class PebsFritzKarte extends HTMLElement {
       .pl-knopf:hover, .pl-knopf:focus-visible { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); outline: none; }
       .pl-knopf.einst.an { color: var(--accent-color, #ff9800); } .pl-knopf.hilfe.an { color: var(--success-color, #43a047); }
       .pl-punkt { position: absolute; top: -2px; right: 4px; font-size: 20px; line-height: 1; color: var(--accent-color, #ff9800); }
-      .pl { --pl-farbe: var(--accent-color, #ff9800); --pl-grund: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, var(--ha-card-background, #fff))); --pl-zeile: color-mix(in srgb, var(--primary-text-color) 16%, var(--card-background-color, var(--ha-card-background, #fff)));
+      .pl { --pl-farbe: var(--accent-color, #ff9800); --pl-grund: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, var(--ha-card-background, #fff)));
         margin: 0 8px 8px; border: 2px solid var(--pl-farbe); border-radius: 12px; overflow: hidden; background: var(--pl-grund); color: var(--ink); }
       .pl[hidden] { display: none; }
-      .pl-hilfe { --pl-farbe: var(--success-color, #43a047); --pl-grund: color-mix(in srgb, var(--success-color, #43a047) 9%, var(--card-background-color, var(--ha-card-background, #fff))); --pl-zeile: color-mix(in srgb, var(--success-color, #43a047) 24%, var(--card-background-color, var(--ha-card-background, #fff))); }
-      .pl-zu { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 2px 12px; border: 0; background: var(--pl-zeile); font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; text-align: left; --mdc-icon-size: 16px; }
+      .pl-hilfe { --pl-farbe: var(--success-color, #43a047); --pl-grund: color-mix(in srgb, var(--success-color, #43a047) 9%, var(--card-background-color, var(--ha-card-background, #fff))); }
+      /* ab 1.13.3: Kopf- und Fußzeile in der Rahmenfarbe (gehören sichtbar zum Rahmen), Schrift weiß */
+      .pl-zu { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 2px 12px; border: 0; background: var(--pl-farbe); font: inherit; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer; text-align: left; --mdc-icon-size: 16px; }
       .pl-zu span { flex: 1; min-width: 0; } .pl-zu b { flex: none; font-size: 13px; padding: 0 6px; }
-      .pl-zu.unten { justify-content: center; font-weight: 400; } .pl-zu.unten b { padding: 0 6px 0 0; }
+      .pl-zu.unten { justify-content: center; font-weight: 500; } .pl-zu.unten b { padding: 0 6px 0 0; }
       .pl-inhalt { padding: 6px 12px 8px; } .pl-mz:empty { display: none; } .pl-mz { border-top: 1px solid var(--rand); }
       /* ab 1.13.0: Überschriften der Abschnitte als durchgehender Balken; ab 1.13.2 deutlich dunkler als Grund und Zeilen zum Schließen, damit sie den Bereich klar unterbrechen */
       .pl { --pl-kopf: color-mix(in srgb, var(--primary-text-color) 28%, var(--card-background-color, var(--ha-card-background, #fff))); }

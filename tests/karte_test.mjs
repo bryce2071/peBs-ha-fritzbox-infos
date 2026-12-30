@@ -239,18 +239,21 @@ console.log("Überschriften und Auf-/Zuklappen: ok");
 }
 console.log("Einstellungen übersichtlicher: ok");
 
-// ab 1.13.2: Balken der Überschriften deutlich dunkler als Grund und Zeilen zum Schließen
+// ab 1.13.2: Balken der Überschriften deutlich dunkler als der Grund; ab 1.13.3: Kopf- und Fußzeile in der Rahmenfarbe
 {
   const stufe = (re) => Number((quelle.match(re) || [])[1]);
   const kopfGruen = stufe(/\.pl-hilfe \{ --pl-kopf: color-mix\(in srgb, var\(--success-color, #43a047\) (\d+)%/);
-  const zeileGruen = stufe(/\.pl-hilfe \{[^}]*--pl-zeile: color-mix\(in srgb, var\(--success-color, #43a047\) (\d+)%/);
+  const grundGruen = stufe(/\.pl-hilfe \{[^}]*--pl-grund: color-mix\(in srgb, var\(--success-color, #43a047\) (\d+)%/);
   const kopfGrau = stufe(/\.pl \{ --pl-kopf: color-mix\(in srgb, var\(--primary-text-color\) (\d+)%/);
-  const zeileGrau = stufe(/\.pl \{[^}]*--pl-zeile: color-mix\(in srgb, var\(--primary-text-color\) (\d+)%/);
-  assert.ok(kopfGruen >= 40 && kopfGruen > zeileGruen, "Erklärungen: Balken deutlich dunkler als die Zeilen zum Schließen");
-  assert.ok(kopfGrau >= 25 && kopfGrau > zeileGrau, "Einstellungen: Balken deutlich dunkler als die Zeilen zum Schließen");
+  const grundGrau = stufe(/\.pl \{[^}]*--pl-grund: color-mix\(in srgb, var\(--primary-text-color\) (\d+)%/);
+  assert.ok(kopfGruen >= 40 && kopfGruen >= grundGruen * 4, "Erklärungen: Balken deutlich dunkler als der Grund");
+  assert.ok(kopfGrau >= 25 && kopfGrau >= grundGrau * 3, "Einstellungen: Balken deutlich dunkler als der Grund");
+  assert.ok(/\.pl-zu \{[^}]*background: var\(--pl-farbe\)[^}]*color: #fff/.test(quelle), "Kopf- und Fußzeile: Rahmenfarbe, weiße Schrift");
+  assert.ok(!quelle.includes("--pl-zeile"), "keine eigene Farbe mehr für die Zeilen zum Schließen");
   const k = new Karte();
   k.setConfig({});
   k._hass = hass; k._uhr = karte._uhr; k._d = ansicht;
   assert.ok(html(k._hilfeTeile()).includes("Kräftigere Balken (neu in 1.13.2)"), "in der Hilfe erklärt");
+  assert.ok(html(k._hilfeTeile()).includes("Kopf- und Fußzeile in der Rahmenfarbe (neu in 1.13.3)"), "Rahmenfarbe in der Hilfe erklärt");
 }
 console.log("Kräftigere Balken: ok");

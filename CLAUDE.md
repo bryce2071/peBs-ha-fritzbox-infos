@@ -324,8 +324,21 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Bereich so richtig unterbrechen“. 17 % Grün hob sich vom Grund (9 %) kaum ab.
 - `--pl-kopf` jetzt: Erklärungen 46 % Grün (vorher 17 %), Einstellungen 28 % Schriftfarbe (vorher 11 %) – beides mit
   dem Kartenhintergrund gemischt, damit helles und dunkles Design passen. Die Schrift bleibt `--ink`, jetzt fett (700).
-- Stufen in den Erklärungen: Grund 9 %, Zeilen zum Schließen 24 %, Überschrift 46 %. Die Überschrift ist damit das
-  Dunkelste im Bereich – nicht wieder unter die Zeilen zum Schließen setzen (Test „Kräftigere Balken“).
+- Stufen in den Erklärungen: Grund 9 %, Überschrift 46 %; Kopf- und Fußzeile seit 1.13.3 in der vollen Rahmenfarbe
+  (siehe unten). Test „Kräftigere Balken“.
 - Gilt über dieselbe Variable auch für die Überschriften der Einstellungen (`h4` in `#einst-inhalt`).
 - Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Nur mit den Tests geprüft; ob die Stärke passt, sagt der Nutzer.
 - Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich mit diesen Werten übernehmen.
+
+## Kopf- und Fußzeile in der Rahmenfarbe (ab 1.13.3)
+
+- Wunsch des Nutzers (30.12.2026, mit Bildschirmfoto, Kopf- und Fußzeile beider Bereiche eingekreist): Die Zeile oben
+  („Erklärungen“ / „Einstellungen“) und die Zeile unten zum Schließen sollen dieselbe Farbe haben wie die 2 px
+  Rahmenlinie – dann gehören sie sichtbar zum Rahmen, und die Balken der Überschriften heben sich besser ab.
+- `.pl-zu` hat `background: var(--pl-farbe)` (grün bei den Erklärungen, orange bei den Einstellungen) und weiße Schrift
+  (`#fff`, 600; unten 500) – fest weiß, weil `--ink` im hellen Design auf der vollen Farbe zu dunkel wirkt und im
+  dunklen ohnehin hell ist. Die Variable `--pl-zeile` gibt es nicht mehr.
+- Erklärt zugeklappt unter „Fragezeichen und Zahnrad“. Nur mit den Tests geprüft; ob Weiß auf Orange gut lesbar ist,
+  sagt der Nutzer (Ausweg: dunkle Schrift nur in `.pl-einst .pl-zu`).
+- Beim Umbau der übrigen Karten auf Zahnrad/Fragezeichen gleich so übernehmen; „peBs Menü-Zahlen“ (www) hat noch die
+  alte, etwas dunklere Zeile.
