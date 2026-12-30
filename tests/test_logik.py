@@ -206,7 +206,8 @@ def test_verarbeiten_ablauf():
     auftraege = logik.verarbeiten(d, neu2, zeit(12, 11, 21), IDX, TB_NAMEN)
     assert auftraege == [{"tun": "still", "rid": r["id"], "anlass": "wieder"}] and r["anzahl"] == 2
     # eine Stunde später auf den AB: volle Meldung
-    neu3 = logik.anrufliste_lesen(anrufliste(anruf(3, 1, datum(12, 12, 30), gegen=MAX, port=40, dauer="0:01")), ZONE)
+    neu3 = logik.anrufliste_lesen(anrufliste(anruf(3, 1, datum(12, 12, 30), gegen=MAX, port=40, dauer="0:01",
+                                                       pfad="/download.lua?path=/data/tam/rec/rec.0.001")), ZONE)
     auftraege = logik.verarbeiten(d, neu3, zeit(12, 12, 31), IDX, TB_NAMEN)
     assert auftraege[0]["tun"] == "melden" and r["art"] == "ab" and r["nachricht"] and r["anzahl"] == 3
     # Rückrufversuch ohne Gespräch: bleibt offen
@@ -416,3 +417,25 @@ def test_verbund_schluessel_und_meldungen():
     assert logik.verbund_meldungen({"r1": "offen"}, [{**r, "status": "abgelaufen"}]) == []
     assert {x["status"] for x in logik.verbund_meldungen({"r1": "erledigt"}, [{**r, "status": "offen"}])} == {"offen"}
     assert logik.verbund_meldungen({}, [r]) == []  # neuer Rückruf: nichts zu melden
+
+
+def test_anrufbeantworter_ohne_nachricht():
+    """Legt der Anrufer bei der Ansage auf, schreibt die FRITZ!Box trotzdem 0:01 – das ist keine Nachricht (1.10.1)."""
+    ohne = anruf(20, 1, datum(12, 9, 38), gegen=FREMD, port=40, geraet="Anrufbeantworter", dauer="0:01")
+    mit = anruf(21, 1, datum(12, 10, 0), gegen=MAX, port=40, geraet="Anrufbeantworter", dauer="0:01",
+                pfad="/download.lua?path=/data/tam/rec/rec.0.004")
+    spaeter = anruf(22, 1, datum(12, 10, 30), gegen=OMA, port=40, geraet="Anrufbeantworter", dauer="0:01")
+    liste = logik.anrufliste_lesen(anrufliste(ohne, mit, spaeter), ZONE)
+    a22, a21, a20 = liste
+    assert a20["art"] == "ab" and not a20["nachricht"] and a21["nachricht"] and not a22["nachricht"]
+    r20 = {"id": "r20", "art": "ab", "nachricht": True, "anrufe": [a20["schluessel"]]}  # so stand es bis 1.10.0
+    r22 = {"id": "r22", "art": "ab", "nachricht": False, "anrufe": [a22["schluessel"]]}
+    alt = {"id": "ralt", "art": "ab", "nachricht": True, "anrufe": ["1|01.12.26 08:00"]}  # Anruf nicht mehr in der Liste
+    d = {"anrufe": liste, "rueckrufe": [r20, r22, alt]}
+    # die Aufnahme zu Anruf 22 steht nur in der Nachrichtenliste (gleiche Nummer, gleiche Minute)
+    nachrichten = logik.ab_nachrichten_lesen(ab_nachrichten_xml(ab_nachricht(5, datum(12, 10, 30), OMA)), ZONE)
+    assert logik.ab_abgleichen(d, nachrichten) == ["r22"]
+    assert not a20["nachricht"] and a21["nachricht"] and a22["nachricht"]
+    assert not r20["nachricht"] and r22["nachricht"] and alt["nachricht"]
+    assert logik.titel_text(r20, "neu") == "📞 Anruf beim Anrufbeantworter"
+    assert logik.ab_abgleichen(d, nachrichten) == []  # zweiter Lauf ändert nichts

@@ -635,3 +635,29 @@ async def test_claude_hakt_rueckruf_ab(hass):
     for k in hass.aufgaben:  # Meldungen an die Zentrale aus den Schritten oben (die Attrappe führt sie nicht aus)
         if getattr(k, "cr_frame", None) is not None and getattr(k, "__qualname__", "").endswith("_verbund_melden"):
             await k
+
+
+@pytest.mark.asyncio
+async def test_anrufbeantworter_ohne_nachricht(hass):
+    """AB geht ran, der Anrufer legt bei der Ansage auf: keine Nachricht – auch nicht in Meldung und Assistent (1.10.1)."""
+    kern = await _einrichten(hass)
+    await _abruf(kern, anrufliste(), 12, 9, 0)
+    ohne = anruf(20, 1, datum(12, 9, 38), gegen=FREMD, port=40, geraet="Anrufbeantworter 1", dauer="0:01")
+    await _abruf(kern, anrufliste(ohne), 12, 9, 39)
+    a = kern.ansicht["anrufe"][0]
+    assert a["art"] == "ab" and a["nachricht"] is False and a["ab_nachricht"] is None
+    assert kern.ansicht["ab"]["nachrichten"] == [] and kern.ansicht["offen"][0]["nachricht"] is False
+    gemeldet = str(hass.services.von("notify"))
+    assert "Anruf beim Anrufbeantworter" in gemeldet and "Nachricht auf dem" not in gemeldet
+    eintrag = (await _dienst(hass, "assistent_offen", {}))["gruppen"][0]["eintraege"][0]
+    assert "Nachricht auf dem AB" not in str(eintrag)
+    # Stand von 1.10.0 im Speicher („Nachricht“ nur wegen der Dauer): der nächste Abruf berichtigt ihn
+    kern.daten["anrufe"][0]["nachricht"] = True
+    kern.daten["rueckrufe"][0]["nachricht"] = True
+    await _abruf(kern, anrufliste(ohne), 12, 9, 50)
+    assert kern.ansicht["anrufe"][0]["nachricht"] is False and kern.ansicht["offen"][0]["nachricht"] is False
+    # die Aufnahme taucht erst später in der Nachrichtenliste auf: Anruf und Rückruf bekommen die Nachricht
+    Box.ab = ab_nachrichten_xml(ab_nachricht(7, datum(12, 9, 38), FREMD))
+    await _abruf(kern, anrufliste(ohne), 12, 10, 5)
+    assert kern.ansicht["anrufe"][0]["nachricht"] is True and kern.ansicht["offen"][0]["nachricht"] is True
+    assert kern.ansicht["anrufe"][0]["ab_nachricht"]["index"] == 7

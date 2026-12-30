@@ -390,6 +390,18 @@ class FritzKern:
         ab_neu = self._ab_naechste is None or jetzt >= self._ab_naechste or any(a.get("art") == "ab" for a in neue)
         if ab_neu:
             await self._ab_holen(zugang, jetzt)
+        if not self.ab.get("fehler"):
+            # Nachricht ja/nein nach der Nachrichtenliste der FRITZ!Box – vor dem Melden, damit der Text stimmt
+            vorher = [(a.get("schluessel"), a.get("nachricht")) for a in self.daten["anrufe"]] + [
+                (r.get("id"), r.get("nachricht")) for r in self.daten["rueckrufe"]]
+            dazu = logik.ab_abgleichen(self.daten, self.ab["nachrichten"])
+            geaendert = geaendert or vorher != [(a.get("schluessel"), a.get("nachricht")) for a in self.daten[
+                "anrufe"]] + [(r.get("id"), r.get("nachricht")) for r in self.daten["rueckrufe"]]
+            gerade = {a.get("rid") for a in auftraege}
+            for rid in dazu:  # schon gemeldet, die Nachricht kam erst danach: Meldung leise berichtigen
+                r = self._rueckruf(rid)
+                if r and rid not in gerade and r.get("status") == "offen" and r.get("gemeldet"):
+                    auftraege.append({"tun": "still", "rid": rid, "anlass": "wieder"})
         if auftraege:
             await self._ausfuehren(auftraege, jetzt)
         for rid in logik.aufraeumen(self.daten, jetzt):

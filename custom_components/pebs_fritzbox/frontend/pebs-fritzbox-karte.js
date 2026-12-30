@@ -12,7 +12,7 @@
  * Erklärungen.
  * Optionen: tab (anrufe | ab | einstellungen), titel.
  */
-const VERSION = "1.10.0";
+const VERSION = "1.10.1";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2812,7 +2812,10 @@ class PebsFritzKarte extends HTMLElement {
   }
 
   _anrufHtml(a) {
-    const [artText, icon, farbe] = ART[a.art] || ["Anruf", "mdi:phone", "grau"];
+    // Anruf beim Anrufbeantworter ohne Aufnahme: Der Anrufer hat bei der Ansage aufgelegt (ab 1.10.1 eigens gezeigt)
+    const ohneNachricht = a.art === "ab" && !a.nachricht && !a.ab_nachricht;
+    const [artText, icon, farbe] = ohneNachricht ? ["Anrufbeantworter – keine Nachricht hinterlassen", "mdi:voicemail-off", "grau"]
+      : ART[a.art] || ["Anruf", "mdi:phone", "grau"];
     const auf = this._auf.has(a.schluessel);
     const wer = a.name || a.anzeige || "Nummer unterdrückt";
     const zu = a.zuordnung;
@@ -2840,7 +2843,7 @@ class PebsFritzKarte extends HTMLElement {
         <span class="a-text"><span class="a-wer">${esc(wer)}${a.name && a.anzeige ? ` <span class="nummer">${esc(a.anzeige)}</span>` : ""}</span>
         <span class="a-unter">${esc([artText, ...details].join(" · "))}</span>
         ${a.gesperrt ? `<span class="a-fuer"><span class="chip"><ha-icon icon="mdi:phone-lock"></ha-icon>in der FRITZ!Box gesperrt</span></span>` : ""}
-        ${zu && !zu.ignorieren && ["verpasst", "ab", "abgewiesen"].includes(a.art) ? `<span class="a-fuer">→ ${esc(namen(zu.namen))}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : a.rueckruf ? ` <span class="chip gut">erledigt</span>` : ""}${a.ab_nachricht ? ` <span class="chip${a.ab_nachricht.neu ? " warnung" : ""}"><ha-icon icon="mdi:voicemail"></ha-icon>${a.ab_nachricht.neu ? "neue Nachricht" : "Nachricht"}</span>` : ""}</span>` : ""}
+        ${zu && !zu.ignorieren && ["verpasst", "ab", "abgewiesen"].includes(a.art) ? `<span class="a-fuer">→ ${esc(namen(zu.namen))}${offen ? ` <span class="chip warnung">Rückruf offen</span>` : a.rueckruf ? ` <span class="chip gut">erledigt</span>` : ""}${a.ab_nachricht ? ` <span class="chip${a.ab_nachricht.neu ? " warnung" : ""}"><ha-icon icon="mdi:voicemail"></ha-icon>${a.ab_nachricht.neu ? "neue Nachricht" : "Nachricht"}</span>` : ohneNachricht ? ` <span class="chip"><ha-icon icon="mdi:voicemail-off"></ha-icon>keine Nachricht</span>` : a.art === "ab" ? ` <span class="chip" title="Die Nachricht liegt nicht mehr in der FRITZ!Box."><ha-icon icon="mdi:voicemail-off"></ha-icon>Nachricht gelöscht</span>` : ""}</span>` : ""}
         ${zu?.ignorieren ? `<span class="a-fuer"><span class="chip">wird nicht gemeldet</span></span>` : ""}</span>
         <span class="a-zeit">${esc(rechts)}</span>
       </button>${unten}</div>`;
@@ -2848,6 +2851,7 @@ class PebsFritzKarte extends HTMLElement {
 
   _erklAnrufe() {
     return this._erkl("an-liste", "Was steht in der Anrufliste?", `<ul>
+      <li><b>Anrufbeantworter – mit oder ohne Nachricht (neu in 1.10.1):</b> Geht der Anrufbeantworter ran, steht der Anruf hier als „Anrufbeantworter“. Eine Nachricht gibt es nur, wenn der Anrufer nach der Ansage gesprochen hat – dann steht „neue Nachricht“ bzw. „Nachricht“ am Anruf, mit „Nachricht anhören“. Legt er schon bei der Ansage auf, steht „keine Nachricht hinterlassen“ (graues Zeichen) und der Reiter „Anrufbeantworter“ bleibt leer. Die FRITZ!Box schreibt auch dann „1 Min.“ – das ist nur die Ansage. „Nachricht gelöscht“ heißt: Es gab eine, sie liegt aber nicht mehr in der FRITZ!Box.</li>
       <li><b>Fragen an Claude als orange Zahl (neu in 1.8):</b> Hast du über „Claude fragen“ etwas gefragt, steht eine orange Zahl mit Sprechblase am Reiter, an dem du gefragt hast, an der Nachricht auf dem Anrufbeantworter und am Knopf „Claude fragen“ – genauso links im Menü und oben am Tab. Sie zählt vom Absenden, bis du die Antwort gesehen hast. Grau ist sie, wenn „Fragen an Claude“ im Balken über der Karte nicht mitzählt.</li>
       <li><b>Zuletzt aktualisiert (neu in 1.6):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.</li>
       <li>Alle Anrufe der letzten 14 Tage aus der FRITZ!Box: verpasst (rot), beim Anrufbeantworter (orange), angenommen (grün), ausgehend (blau), abgewiesen (grau). Interne Gespräche zwischen den Telefonen fehlen.</li>
@@ -2911,7 +2915,7 @@ class PebsFritzKarte extends HTMLElement {
     const alle = gehoert ? (this._abFrage === "alle" ? `<div class="frage"><b>${gehoert === 1 ? "Die abgehörte Nachricht" : `Alle ${gehoert} abgehörten Nachrichten`} in der FRITZ!Box löschen?</b> <small>Neue bleiben.</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="ab-alle">Löschen</button><button type="button" class="knopf klein flach" data-aktion="ab-frage-nein">Abbrechen</button></div></div>`
       : `<div class="knoepfe"><button type="button" class="knopf klein flach" data-aktion="ab-frage" data-key="alle"><ha-icon icon="mdi:delete-sweep-outline"></ha-icon><span>Alle abgehörten löschen (${gehoert})</span></button></div>`) : "";
     return [["kopf", kopf + fehler], ["spieler", this._spielerHtml()],
-      ["liste", liste.length ? `<div class="liste">${zeilen}</div>` : this._leer("mdi:voicemail", "Keine Nachrichten auf dem Anrufbeantworter.")],
+      ["liste", liste.length ? `<div class="liste">${zeilen}</div>` : this._leer("mdi:voicemail", "Keine Nachrichten auf dem Anrufbeantworter.") + ((this._d?.anrufe || []).some((a) => a.art === "ab" && !a.nachricht && !a.ab_nachricht) ? `<p class="hinweis-klein">Anrufe, bei denen der Anrufbeantworter ranging, der Anrufer aber nichts aufgesprochen hat, stehen nur in der Anrufliste – mit „keine Nachricht hinterlassen“.</p>` : "")],
       ["alle", alle], ["erkl", this._erklAb()]];
   }
 
@@ -3341,6 +3345,7 @@ class PebsFritzKarte extends HTMLElement {
       .zahl { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; } .zahl.warn { background: var(--rot); }
       .inhalt { padding-top: 6px; }
       h4 { font-size: 13px; margin: 16px 0 6px; display: flex; align-items: center; gap: 5px; } h4 ha-icon { --mdc-icon-size: 16px; color: var(--ink2); } h4 small { font-weight: 400; color: var(--ink2); }
+      .hinweis-klein { margin: 0 8px 12px; text-align: center; font-size: 13px; color: var(--ink2); }
       .leer { padding: 24px 8px; text-align: center; color: var(--ink2); } .leer ha-icon { --mdc-icon-size: 36px; } .leer.klein { padding: 14px; font-size: 13px; } .leer.klein ha-icon { --mdc-icon-size: 26px; }
       small, .klein:not(.knopf):not(.pchip) { font-size: 12px; color: var(--ink2); } .klein.orange:not(.knopf), small.orange { color: var(--orange); } .klein.rot:not(.knopf) { color: var(--rot); }
       .stand { font-size: 11px; color: var(--ink2); margin: 4px 0 2px; }

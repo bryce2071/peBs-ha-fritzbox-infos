@@ -158,6 +158,24 @@
 - Hier: Zahl an den Reitern (`claudeJeReiter` in der Reiterleiste, ältere Fragen ohne Reiter beim ersten Reiter), an jeder Nachricht auf dem Anrufbeantworter (`fritz-ab-<key>-<zeit>`), `pebsReiter()` = `this._tab`, `set hass` zeichnet bei `claudeNeu` neu. Anrufe tragen die Zahl am Knopf „Claude fragen“ (peBs Menü-Zahlen). Hilfe: Punkt in den Erklärungen.
 - Neue Einträge mit „Claude fragen“ bekommen die Zahl ebenso, neue Bereiche die Summe ihrer Einträge.
 
+## Anrufbeantworter: Nachricht ja oder nein (ab 1.10.1)
+
+- Anlass (30.12.2026): Die Anrufliste zeigte einen Anruf als „Anrufbeantworter, 1 Min.“ mit „Nachricht“, der Reiter
+  „Anrufbeantworter“ war aber leer. Der Anrufer hatte bei der Ansage aufgelegt. Bis 1.10.0 galt jeder Anruf beim AB
+  mit Dauer über 0 als Nachricht – die FRITZ!Box schreibt aber schon für die Ansage „0:01“.
+- Regel jetzt: `nachricht` am Anruf nur, wenn die Anrufliste eine Aufnahme nennt (`Path` → `ab`) **oder** die
+  Nachrichtenliste eine passende Nachricht hat (`logik.ab_zu_anruf`: gleiche Aufnahme oder gleiche Nummer ±3 Minuten).
+- `logik.ab_abgleichen(daten, nachrichten)` setzt das bei jedem Abruf für alle Anrufe der Art `ab` und für deren
+  Rückrufe (nur, wenn alle Anrufe des Rückrufs noch in der Liste stehen – sonst bleibt er, wie er ist). Läuft in
+  `kern._abrufen` nach `_ab_holen` und **vor** dem Melden, damit Titel und Text stimmen („📞 Anruf beim
+  Anrufbeantworter“ statt „📼 Nachricht auf dem Anrufbeantworter“). Nicht, wenn die Nachrichtenliste einen Fehler hatte.
+- Kommt die Nachricht erst nach der Meldung dazu, wird die Handy-Meldung leise berichtigt (Auftrag `still`).
+- Der Abgleich berichtigt auch den alten Stand im Speicher (Einträge von vor 1.10.1) beim ersten Abruf.
+- Karte: Anruf beim AB ohne Aufnahme = „Anrufbeantworter – keine Nachricht hinterlassen“, graues Zeichen
+  `mdi:voicemail-off`, Chip „keine Nachricht“; mit Aufnahme, die nicht mehr in der Box liegt = Chip „Nachricht
+  gelöscht“. Im leeren Reiter „Anrufbeantworter“ steht dann ein Hinweis. Erklärt in „Was steht in der Anrufliste?“.
+- Tests: `test_anrufbeantworter_ohne_nachricht` in `tests/test_logik.py` und `tests/test_kern.py`.
+
 ## Sperrliste der FRITZ!Box (ab 1.9.0)
 
 - Wunsch des Nutzers (29.12.2026): eine Nummer aus der Integration auf die Sperrliste der FRITZ!Box übernehmen.

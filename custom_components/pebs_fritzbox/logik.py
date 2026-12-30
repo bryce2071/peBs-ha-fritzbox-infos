@@ -298,7 +298,8 @@ def anrufliste_lesen(xml_text: str, zone: tzinfo) -> list[dict[str, Any]]:
             "geraet": text(geraet, 60),
             "port": port,
             "dauer_min": dauer,
-            "nachricht": bool(_t(c, "Path")) or (art == "ab" and dauer > 0),
+            # Nur mit Aufnahme (Path) – die Dauer sagt nichts: Die FRITZ!Box zählt schon die Ansage als 1 Minute.
+            "nachricht": bool(_t(c, "Path")),
             "ab": list(ab_kennung(_t(c, "Path")) or []) or None,
         })
     aus.sort(key=lambda a: (a["zeit"], a["id"]), reverse=True)
@@ -524,6 +525,36 @@ def ab_zu_anruf(nachricht: dict[str, Any], anrufe: list[dict[str, Any]]) -> str 
                 gleiche_nummer(a.get("norm"), nachricht.get("norm")) or not (a.get("norm") or nachricht.get("norm"))):
             return a.get("schluessel")
     return None
+
+
+def ab_abgleichen(daten: dict[str, Any], nachrichten: list[dict[str, Any]]) -> list[str]:
+    """„Nachricht“ an Anrufen und Rückrufen nach dem richten, was wirklich in der FRITZ!Box liegt.
+
+    Ein Anruf beim Anrufbeantworter hat nur dann eine Nachricht, wenn die Anrufliste eine Aufnahme nennt (`ab`)
+    oder die Nachrichtenliste eine passende Nachricht hat – legt der Anrufer bei der Ansage auf, gibt es keine.
+    Zurück: Kennungen der Rückrufe, bei denen erst jetzt eine Nachricht dazukam.
+    """
+    anrufe = daten.get("anrufe") or []
+    mit = {k for k in (ab_zu_anruf(m, anrufe) for m in nachrichten) if k}
+    stand: dict[str, bool] = {}
+    for a in anrufe:
+        if a.get("art") != "ab":
+            continue
+        a["nachricht"] = bool(a.get("ab")) or a.get("schluessel") in mit
+        stand[a.get("schluessel") or ""] = a["nachricht"]
+    dazu: list[str] = []
+    for r in daten.get("rueckrufe") or []:
+        if r.get("art") != "ab":
+            continue
+        schluessel = r.get("anrufe") or []
+        bekannt = [stand[k] for k in schluessel if k in stand]
+        if any(bekannt):
+            if not r.get("nachricht"):
+                dazu.append(r.get("id") or "")
+            r["nachricht"] = True
+        elif bekannt and len(bekannt) == len(schluessel):
+            r["nachricht"] = False
+    return dazu
 
 
 _ALAW: list[int] = []
