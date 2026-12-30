@@ -91,8 +91,9 @@ assert.ok(karte._d, "Daten nicht geladen");
 
 const html = (teile) => teile.map(([, h]) => h).join("\n");
 const pruefen = (tab, worte) => {
-  karte._tab = tab;
-  const teile = karte._inhalt();
+  // ab 1.12.0: „einstellungen“ ist kein Reiter mehr, sondern der Bereich hinter dem Zahnrad
+  if (tab !== "einstellungen") karte._tab = tab;
+  const teile = tab === "einstellungen" ? karte._tabEinstellungen() : karte._inhalt();
   assert.ok(Array.isArray(teile) && teile.length, `Reiter ${tab}: keine Teile`);
   const text = html(teile);
   for (const w of worte) assert.ok(text.includes(w), `Reiter ${tab}: „${w}“ fehlt`);
@@ -144,7 +145,7 @@ pruefen("einstellungen", ["Wer bekommt Meldungen?", "AnnasHandy", "★", "WhatsA
 // Einstellungen bearbeiten
 karte._setzeEnt("ruhe_von", "21:30");
 assert.ok(karte._geaendert, "Änderung gemerkt");
-assert.ok(karte._tabsHtml().includes("•"), "Punkt am Reiter");
+assert.ok(karte._leisteHtml().includes("•"), "Punkt am Zahnrad");
 assert.equal(karte._ent().ruhe_von, "21:30");
 const daten = karte._speicherDaten();
 assert.equal(daten.personen.length, 2);
@@ -173,8 +174,8 @@ leer.setConfig({ tab: "anrufe" });
 leer._hass = hass; leer._uhr = karte._uhr;
 leer._d = { ...ansicht, offen: [], erledigt: [], anrufe: [], regeln: [], protokoll: [], eigene_nummern: [], telefonbuecher: [], geraete: [], klingelt: null, ab: { tams: [], nachrichten: [], neu: 0, fehler: "Nachrichtenliste nicht lesbar" }, einstellungen: { ...ansicht.einstellungen, personen: [] }, status: { fritz: { fehler: "FRITZ!Box nicht erreichbar" }, monitor: { an: true, verbunden: false, fehler: "Anrufmonitor der FRITZ!Box ist aus" } }, zaehler: { offen: 0, heute: 0, verpasst_heute: 0 } };
 for (const tab of ["anrufe", "ab", "sperrliste", "einstellungen"]) {
-  leer._tab = tab;
-  const t = html(leer._inhalt());
+  if (tab !== "einstellungen") leer._tab = tab;
+  const t = html(tab === "einstellungen" ? leer._tabEinstellungen() : leer._inhalt());
   assert.ok(!t.includes("undefined"), `leer ${tab}`);
 }
 leer._tab = "anrufe";
@@ -183,3 +184,28 @@ leer._tab = "ab";
 assert.ok(html(leer._inhalt()).includes("Keine Nachrichten") && html(leer._inhalt()).includes("Nachrichtenliste nicht lesbar"));
 assert.ok(leer._kopf().includes("Anrufmonitor aus") && !leer._kopf().includes("undefined") && !leer._kopf().includes('data-aktion="assistent"'));
 console.log("Karte: alle Reiter ok");
+
+// ab 1.12.0: Fragezeichen und Zahnrad über der Karte, kein Reiter „Einstellungen“ mehr
+{
+  const k = new Karte();
+  k.setConfig({});
+  k._hass = hass; k._uhr = karte._uhr; k._d = ansicht;
+  assert.ok(!k._tabsHtml().includes("Einstellungen"), "Reiter Einstellungen ist weg");
+  const leiste = k._leisteHtml();
+  assert.ok(leiste.includes('data-aktion="hilfe"') && leiste.includes('data-aktion="einst"'), "Fragezeichen und Zahnrad");
+  assert.ok(leiste.indexOf('data-aktion="hilfe"') < leiste.indexOf('data-aktion="einst"'), "Fragezeichen links vom Zahnrad");
+  assert.equal(k.pebsEinstellungenPlatz(), null, "Einstellungen zu: kein Platz für die Menü-Zahlen");
+  k._tab = "ab";
+  let h = html(k._hilfeTeile());
+  assert.ok(h.includes("Zum Reiter „Anrufbeantworter“") && h.includes("So funktioniert der Anrufbeantworter hier") && h.includes("Fragezeichen und Zahnrad"), "Erklärungen zum offenen Reiter");
+  assert.ok(!h.includes("Personen und Kanäle"), "Erklärung der Einstellungen nur bei offenen Einstellungen");
+  k._einstAuf = true;
+  h = html(k._hilfeTeile());
+  assert.ok(h.indexOf("Zu den Einstellungen") >= 0 && h.indexOf("Zu den Einstellungen") < h.indexOf("Zum Reiter"), "Einstellungen zuerst");
+  assert.ok(h.includes("Personen und Kanäle") && h.includes("Bedienung der Karte"));
+  const alt2 = new Karte();
+  alt2.setConfig({ tab: "einstellungen" });
+  assert.equal(alt2._tab, "anrufe"); assert.equal(alt2._einstAuf, true, "tab: einstellungen öffnet den Bereich");
+}
+console.log("Fragezeichen und Zahnrad: ok");
+

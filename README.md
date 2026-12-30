@@ -57,7 +57,7 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
 - **Anrufbeantworter** – Nachrichten der FRITZ!Box mit *Anhören* (Spieler oben im Reiter), *Als gehört/neu markieren*,
   *Löschen* (in der FRITZ!Box) und *Alle abgehörten löschen*.
 - **Sperrliste** – die Rufsperren für ankommende Anrufe mit *Aufheben*, dazu ein Feld zum Sperren einer Nummer.
-- **Einstellungen** – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
+- **Einstellungen** (seit 1.12.0 hinter dem Zahnrad oben rechts über der Karte, kein Reiter mehr; Erklärungen hinter dem Fragezeichen links daneben) – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
   festgelegte Nummern), was gemeldet wird, Erinnerung und Ruhezeit, Verbindung, zuletzt gesendete Meldungen.
 
 Offene Rückrufe zeigt die Karte nicht selbst: oben führt der Knopf „… Rückrufe offen“ in den peBs Assistent
@@ -72,7 +72,7 @@ Optionen: `tab` (`anrufe` | `ab` | `sperrliste` | `einstellungen`), `titel`. Jed
 2. Im Marketplace dieses Repository als benutzerdefiniertes Repository (Integration) hinzufügen und herunterladen,
    Home Assistant neu starten.
 3. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs FRITZ!Box-Infos** (nichts einzugeben).
-4. Die Karte auf ein Dashboard legen und unter *Einstellungen* festlegen, wer Meldungen bekommt und wie.
+4. Die Karte auf ein Dashboard legen und über das Zahnrad oben rechts (*Einstellungen*) festlegen, wer Meldungen bekommt und wie.
 
 Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung übernommen.
 

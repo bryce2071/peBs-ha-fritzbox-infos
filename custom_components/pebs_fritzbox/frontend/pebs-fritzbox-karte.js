@@ -10,16 +10,17 @@
  * Dienste aktualisieren, regel, sperrliste, einstellungen, test, waehlen und anrufbeantworter; Aufnahmen über
  * /api/pebs_fritzbox/ab/<tam>/<nachricht> (signiert mit auth/sign_path). Jeder Reiter hat unten zugeklappte
  * Erklärungen.
- * Optionen: tab (anrufe | ab | einstellungen), titel.
+ * Optionen: tab (anrufe | ab | sperrliste; einstellungen öffnet den Einstellungsbereich), titel.
+ * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
+ * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.11.0";
+const VERSION = "1.12.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
   ["anrufe", "Anrufliste", "mdi:phone-log"],
   ["ab", "Anrufbeantworter", "mdi:voicemail"],
   ["sperrliste", "Sperrliste", "mdi:phone-lock"],
-  ["einstellungen", "Einstellungen", "mdi:cog-outline"],
 ];
 const ART = {
   verpasst: ["Verpasst", "mdi:phone-missed", "rot"],
@@ -2512,6 +2513,9 @@ class PebsFritzKarte extends HTMLElement {
     this._sperrFrage = null; // „In der FRITZ!Box sperren / Sperre aufheben?“ (Kennung der Stelle)
     this._sperrNr = ""; // Reiter Sperrliste: neue Nummer
     this._sperrName = "";
+    this._einstAuf = false; // Einstellungsbereich (Zahnrad) offen
+    this._hilfeAuf = false; // Erklärungen (Fragezeichen) offen
+    this._bereiche = {}; // gezeichnete Teile der beiden Bereiche
     this._entwurf = null; // Einstellungen in Arbeit
     this._geaendert = false;
     this._neuePerson = "";
@@ -2533,6 +2537,7 @@ class PebsFritzKarte extends HTMLElement {
     this._config = config || {};
     if (this._config.tab && TABS.some((t) => t[0] === this._config.tab)) this._tab = this._config.tab;
     if (this._config.tab === "rueckrufe") this._tab = "anrufe"; // Rückrufe stehen jetzt im peBs Assistent
+    if (this._config.tab === "einstellungen") this._einstAuf = true; // ab 1.12.0 kein Reiter mehr: Bereich hinter dem Zahnrad
   }
 
   getCardSize() { return 10; }
@@ -2541,6 +2546,9 @@ class PebsFritzKarte extends HTMLElement {
 
   // Reiter für die Fragen an Claude (Baustein „Weitergeben“ schickt ihn mit)
   pebsReiter() { return this._tab; }
+
+  // peBs Menü-Zahlen (ab 2.14.0) hängt seine Schalter „Im Menü mitzählen“ hier ein, solange die Einstellungen offen sind
+  pebsEinstellungenPlatz() { return this._einstAuf ? this.shadowRoot.getElementById("einst-mz") : null; }
 
   set hass(hass) {
     const erst = !this._hass;
@@ -2594,19 +2602,27 @@ class PebsFritzKarte extends HTMLElement {
     if (this._mk.halten(() => this._render())) return;
     const wurzel = this.shadowRoot;
     if (!this._gebaut) {
-      wurzel.innerHTML = `<style>${this._css()}</style><ha-card><div id="kopf"></div><div id="klingelt"></div><nav id="tabs" class="tabs"></nav><div id="inhalt" class="inhalt"></div></ha-card>`;
+      wurzel.innerHTML = `<style>${this._css()}</style><div id="leiste"></div>
+        <div id="hilfe" class="pl pl-hilfe" hidden><button type="button" class="pl-zu" data-aktion="hilfe-zu" title="Erklärungen schließen"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>Erklärungen</span><b>▴</b></button><div id="hilfe-inhalt" class="pl-inhalt"></div><button type="button" class="pl-zu unten" data-aktion="hilfe-zu" data-unten="1" title="Erklärungen schließen"><b>▴</b>Erklärungen schließen</button></div>
+        <div id="einst" class="pl pl-einst" hidden><button type="button" class="pl-zu" data-aktion="einst-zu" title="Einstellungen schließen"><ha-icon icon="mdi:cog-outline"></ha-icon><span>Einstellungen</span><b>▴</b></button><div id="einst-inhalt" class="pl-inhalt"></div><div id="einst-mz" class="pl-inhalt pl-mz"></div><button type="button" class="pl-zu unten" data-aktion="einst-zu" data-unten="1" title="Einstellungen schließen"><b>▴</b>Einstellungen schließen</button></div>
+        <ha-card><div id="kopf"></div><div id="klingelt"></div><nav id="tabs" class="tabs"></nav><div id="inhalt" class="inhalt"></div></ha-card>`;
       this._teile = {};
+      this._bereiche = {};
       this._gebaut = true;
     }
     this._setzen(wurzel.getElementById("kopf"), "kopf", this._kopf());
     this._setzen(wurzel.getElementById("klingelt"), "klingelt", this._klingeltHtml());
     this._setzen(wurzel.getElementById("tabs"), "tabs", this._tabsHtml());
     const inhalt = wurzel.getElementById("inhalt");
-    const teile = this._fehler && !this._d ? [["fehler", this._fehlerHtml()]] : !this._d ? [["laden", `<div class="leer"><ha-icon icon="mdi:progress-clock"></ha-icon><div>Lade Anrufe …</div></div>`]] : this._inhalt();
+    // ab 1.12.0: Erklärungen stehen nicht mehr unten im Reiter, sondern hinter dem Fragezeichen
+    const teile = this._fehler && !this._d ? [["fehler", this._fehlerHtml()]] : !this._d ? [["laden", `<div class="leer"><ha-icon icon="mdi:progress-clock"></ha-icon><div>Lade Anrufe …</div></div>`]] : this._inhalt().filter(([id]) => id !== "erkl");
+    this._setzen(wurzel.getElementById("leiste"), "leiste", this._leisteHtml());
+    this._bereichZeichnen("hilfe", this._hilfeAuf, () => this._hilfeTeile());
+    this._bereichZeichnen("einst", this._einstAuf, () => this._tabEinstellungen().filter(([id]) => id !== "erkl"));
     const kennung = `${this._tab}|${teile.map((t) => t[0]).join(",")}`;
     if (this._teile.__kennung !== kennung) {
       inhalt.innerHTML = teile.map(([id]) => `<div data-teil="${id}"></div>`).join("");
-      this._teile = { __kennung: kennung, kopf: this._teile.kopf, klingelt: this._teile.klingelt, tabs: this._teile.tabs };
+      this._teile = { __kennung: kennung, kopf: this._teile.kopf, klingelt: this._teile.klingelt, tabs: this._teile.tabs, leiste: this._teile.leiste };
     }
     for (const [id, html] of teile) this._setzen(inhalt.querySelector(`[data-teil="${id}"]`), `t:${id}`, html);
     this._spielerBinden();
@@ -2619,6 +2635,52 @@ class PebsFritzKarte extends HTMLElement {
     if (aktiv && el.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName)) return;
     el.innerHTML = html;
     this._teile[schluessel] = html;
+  }
+
+  /* Zeile über der Karte: nur die beiden Zeichen öffnen, nicht die Zeile */
+  _leisteHtml() {
+    return `<div class="pl-leiste"><button type="button" class="pl-knopf hilfe${this._hilfeAuf ? " an" : ""}" data-aktion="hilfe" aria-expanded="${this._hilfeAuf}" aria-label="Erklärungen" title="Erklärungen zu diesem Reiter"><ha-icon icon="mdi:help-circle-outline"></ha-icon></button><button type="button" class="pl-knopf einst${this._einstAuf ? " an" : ""}" data-aktion="einst" aria-expanded="${this._einstAuf}" aria-label="Einstellungen" title="Einstellungen${this._geaendert ? " – nicht gespeicherte Änderungen" : ""}"><ha-icon icon="mdi:cog-outline"></ha-icon>${this._geaendert ? `<span class="pl-punkt">•</span>` : ""}</button></div>`;
+  }
+
+  /* Bereich „hilfe“ oder „einst“ direkt unter der Zeile: zeigen oder verstecken, Teile nur bei Änderung neu setzen */
+  _bereichZeichnen(name, auf, teileHolen) {
+    const box = this.shadowRoot.getElementById(name);
+    if (!box) return;
+    box.hidden = !auf;
+    if (!auf || !this._d) return;
+    const ziel = this.shadowRoot.getElementById(`${name}-inhalt`), teile = teileHolen(), kennung = teile.map((t) => t[0]).join(",");
+    let b = this._bereiche[name];
+    if (!b || b.kennung !== kennung) {
+      ziel.innerHTML = teile.map(([id]) => `<div data-bteil="${id}"></div>`).join("");
+      b = this._bereiche[name] = { kennung, html: {} };
+    }
+    const aktiv = this.shadowRoot.activeElement;
+    for (const [id, html] of teile) {
+      const el = ziel.querySelector(`[data-bteil="${id}"]`);
+      if (!el || b.html[id] === html) continue;
+      if (aktiv && el.contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName)) continue;
+      el.innerHTML = html;
+      b.html[id] = html;
+    }
+  }
+
+  /* Alles, was Erklärung ist: zu den Einstellungen (solange sie offen sind), zum offenen Reiter, zur Bedienung */
+  _hilfeTeile() {
+    const name = (TABS.find((t) => t[0] === this._tab) || TABS[0])[1];
+    const reiter = (this._inhalt().find(([id]) => id === "erkl") || [])[1] || "";
+    const kopf = (text) => `<div class="pl-titel">${text}</div>`;
+    const aus = [];
+    if (this._einstAuf) aus.push(["einst", kopf("Zu den Einstellungen") + this._erklEinstellungen()]);
+    aus.push(["reiter", kopf(`Zum Reiter „${esc(name)}“`) + reiter]);
+    aus.push(["allgemein", kopf("Allgemein") + this._erklBedienung()]);
+    return aus;
+  }
+
+  _bereichSchalten(name, auf, vonUnten) {
+    if (name === "hilfe") this._hilfeAuf = auf; else this._einstAuf = auf;
+    this._render();
+    // unten geschlossen: die Zeile mit den Zeichen wieder ins Bild holen (nur so weit wie nötig)
+    if (!auf && vonUnten) { const z = this.shadowRoot.getElementById("leiste"); if (z && PebsPosition.zeigen) PebsPosition.zeigen(z); }
   }
 
   _teilNeu(id, html) {
@@ -2667,14 +2729,13 @@ class PebsFritzKarte extends HTMLElement {
     const z = this._d?.zaehler || {};
     const neu = this._d?.ab?.neu || 0;
     const cz = PebsWeitergeben.claudeJeReiter(this, HERKUNFT, TABS.map((t) => t[0])); // Fragen an Claude je Reiter (ältere ohne Reiter beim ersten)
-    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${id === "ab" && neu ? ` <span class="zahl warn" title="neue Nachrichten">${neu}</span>` : ""}${id === "einstellungen" && this._geaendert ? ` <span class="zahl">•</span>` : ""}${PebsWeitergeben.claudeZahl(this, cz[id])}</button>`).join("");
+    return TABS.map(([id, text, icon]) => `<button type="button" class="tab${this._tab === id ? " an" : ""}" data-aktion="tab" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon>${text}${id === "ab" && neu ? ` <span class="zahl warn" title="neue Nachrichten">${neu}</span>` : ""}${PebsWeitergeben.claudeZahl(this, cz[id])}</button>`).join("");
   }
 
   _inhalt() {
     switch (this._tab) {
       case "ab": return this._tabAb();
       case "sperrliste": return this._tabSperrliste();
-      case "einstellungen": return this._tabEinstellungen();
       default: return this._tabAnrufe();
     }
   }
@@ -3102,7 +3163,15 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Anrufbeantworter</b>: Abspielen und Löschen gehen mit demselben Zugang. Angezeigt werden die Anrufbeantworter, die in der FRITZ!Box sichtbar sind.</li>
       <li><b>Tipp auf die Handy-Meldung</b>: „Rückrufe im peBs Assistent eintragen“ setzt die Adresse der Karte des Assistenten mit den Rückrufen unter „Zu entscheiden“ – danach Speichern. Leer: der Tipp öffnet nur die App.</li>
       <li>Beim ersten Abruf werden verpasste Anrufe der letzten 24 Stunden ohne Meldung übernommen; nach einer langen Pause (über 12 Stunden alt) ebenso.</li>
-      <li>Für Automationen: Ereignisse <code>pebs_fritzbox_anruf</code> (jeder neue Anruf) und <code>pebs_fritzbox_klingelt</code> (Anrufmonitor), Sensoren „Offene Rückrufe“ und „Letzter Anruf“, To-do-Liste „Rückrufe“.</li></ul>`)
+      <li>Für Automationen: Ereignisse <code>pebs_fritzbox_anruf</code> (jeder neue Anruf) und <code>pebs_fritzbox_klingelt</code> (Anrufmonitor), Sensoren „Offene Rückrufe“ und „Letzter Anruf“, To-do-Liste „Rückrufe“.</li></ul>`);
+  }
+
+  _erklBedienung() {
+    return this._erkl("ei-zeichen", "Fragezeichen und Zahnrad (neu in 1.12)", `<ul>
+      <li><b>Zahnrad</b> (oben rechts über der Karte): öffnet direkt darunter alle Einstellungen – grau mit orangem Rand. Den Reiter „Einstellungen“ gibt es nicht mehr. Ein Punkt am Zahnrad heißt: Es gibt Änderungen, die noch nicht gespeichert sind.</li>
+      <li><b>Fragezeichen</b> (links daneben): öffnet alle Erklärungen – grün umrandet. Gezeigt wird, was zum Reiter gehört, den du gerade offen hast; sind die Einstellungen offen, steht ihre Erklärung zuerst.</li>
+      <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
+      <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
       <li><b>Claude hakt mit ab (neu in 1.7):</b> Fragst du Claude unter einem Anruf mit offenem Rückruf und schreibst, dass du schon zurückgerufen hast oder kein Rückruf nötig ist, hakt Claude den Rückruf selbst ab – unter der Antwort steht, was abgehakt wurde, mit „Rückgängig“. Die Meldungen auf den Handys verschwinden wie bei „Erledigt“.</li>
       <li><b>Claude antworten (neu in 1.4):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.</li>
@@ -3127,8 +3196,8 @@ class PebsFritzKarte extends HTMLElement {
   }
 
   _geaendertZeigen() {
-    this._setzen(this.shadowRoot.getElementById("tabs"), "tabs", this._tabsHtml());
-    if (this._tab === "einstellungen") this._render();
+    this._setzen(this.shadowRoot.getElementById("leiste"), "leiste", this._leisteHtml());
+    if (this._einstAuf) this._render();
   }
 
   _speicherDaten() {
@@ -3149,7 +3218,15 @@ class PebsFritzKarte extends HTMLElement {
     if (!el || !this.shadowRoot.contains(el)) return;
     const a = el.dataset.aktion;
     if (el.tagName === "INPUT" && a !== "app-wahl") return;
-    if (a === "tab") { this._tab = el.dataset.tab; this._render(); return; }
+    if (a === "hilfe") { this._bereichSchalten("hilfe", !this._hilfeAuf); return; }
+    if (a === "hilfe-zu") { this._bereichSchalten("hilfe", false, !!el.dataset.unten); return; }
+    if (a === "einst") { this._bereichSchalten("einst", !this._einstAuf); return; }
+    if (a === "einst-zu") { this._bereichSchalten("einst", false, !!el.dataset.unten); return; }
+    if (a === "tab") {
+      // „Einstellungen“ ist seit 1.12.0 kein Reiter mehr: Links dorthin öffnen den Bereich hinter dem Zahnrad
+      if (el.dataset.tab === "einstellungen") { this._bereichSchalten("einst", true); const z = this.shadowRoot.getElementById("leiste"); if (z && PebsPosition.zeigen) PebsPosition.zeigen(z); return; }
+      this._tab = el.dataset.tab; this._render(); return;
+    }
     if (a === "aktualisieren") {
       PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
         await this._dienst("aktualisieren", { stammdaten: true });
@@ -3423,6 +3500,23 @@ class PebsFritzKarte extends HTMLElement {
       ha-icon.mini { --mdc-icon-size: 14px; vertical-align: -2px; color: var(--ink2); }
       details.abschnitt { margin: 12px 0 4px; } details.abschnitt > summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; list-style: none; padding: 4px 0; } details.abschnitt > summary::-webkit-details-marker { display: none; }
       details.abschnitt > summary ha-icon { --mdc-icon-size: 16px; color: var(--ink2); }
+      /* ab 1.12.0: Fragezeichen und Zahnrad über der Karte, Bereiche direkt darunter */
+      .pl-leiste { display: flex; justify-content: flex-end; align-items: center; gap: 2px; min-height: 32px; padding: 0 8px; }
+      .pl-knopf { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--ink2); cursor: pointer; --mdc-icon-size: 20px; }
+      .pl-knopf:hover, .pl-knopf:focus-visible { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); outline: none; }
+      .pl-knopf.einst.an { color: var(--accent-color, #ff9800); } .pl-knopf.hilfe.an { color: var(--success-color, #43a047); }
+      .pl-punkt { position: absolute; top: -2px; right: 4px; font-size: 20px; line-height: 1; color: var(--accent-color, #ff9800); }
+      .pl { --pl-farbe: var(--accent-color, #ff9800); --pl-grund: color-mix(in srgb, var(--primary-text-color) 7%, var(--card-background-color, var(--ha-card-background, #fff))); --pl-zeile: color-mix(in srgb, var(--primary-text-color) 16%, var(--card-background-color, var(--ha-card-background, #fff)));
+        margin: 0 8px 8px; border: 2px solid var(--pl-farbe); border-radius: 12px; overflow: hidden; background: var(--pl-grund); color: var(--ink); }
+      .pl[hidden] { display: none; }
+      .pl-hilfe { --pl-farbe: var(--success-color, #43a047); --pl-grund: color-mix(in srgb, var(--success-color, #43a047) 9%, var(--card-background-color, var(--ha-card-background, #fff))); --pl-zeile: color-mix(in srgb, var(--success-color, #43a047) 24%, var(--card-background-color, var(--ha-card-background, #fff))); }
+      .pl-zu { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 2px 12px; border: 0; background: var(--pl-zeile); font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; text-align: left; --mdc-icon-size: 16px; }
+      .pl-zu span { flex: 1; min-width: 0; } .pl-zu b { flex: none; font-size: 13px; padding: 0 6px; }
+      .pl-zu.unten { justify-content: center; font-weight: 400; } .pl-zu.unten b { padding: 0 6px 0 0; }
+      .pl-inhalt { padding: 6px 12px 8px; } .pl-mz:empty { display: none; } .pl-mz { border-top: 1px solid var(--rand); }
+      .pl-titel { margin: 8px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink2); }
+      .pl details.erkl { margin: 0; padding: 5px 0; border-top: 0; } .pl details.erkl summary { font-size: 14px; color: var(--ink); } .pl .erkl-text { font-size: 13.5px; }
+      .pl .speicherleiste { background: var(--pl-grund); }
       details.erkl { margin: 14px 0 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
       details.erkl + details.erkl { margin-top: 4px; }
       details.erkl summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); list-style: none; } details.erkl summary::-webkit-details-marker { display: none; }

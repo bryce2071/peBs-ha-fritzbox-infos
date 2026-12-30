@@ -36,7 +36,7 @@
 - Home-Assistant-Teil: `kern.py` (Takt alle 30 s, Abruf, Stammdaten alle 6 h, Meldungen, Knöpfe der App über das Ereignis `mobile_app_notification_action` mit `PEBS_FRITZBOX|aktion|rückruf|person`, Dienste, Ansicht), `__init__.py` (Dienste, Websocket `pebs_fritzbox/daten` und `pebs_fritzbox/abonnieren`, Karte als extra_js_url), `sensor.py`, `todo.py`, `config_flow.py` (nichts einzugeben; bricht ab ohne FRITZ!Box Tools), `diagnostics.py` („Diagnose herunterladen“ über `kern.async_diagnose`: ohne Namen, Nummern, Adressen; lädt zur Probe eine schon abgehörte Aufnahme, ohne sie zu markieren).
 - Knöpfe der App-Meldung: „Zurückrufen“ als URI – Android `intent:<nummer>#Intent;action=android.intent.action.DIAL;scheme=tel;end`, iPhone `tel:` (Plattform aus dem mobile_app-Eintrag).
 - peBs Assistent: „Zu entscheiden“ zeigt jede Integration mit `assistent_offen`/`assistent_entscheiden` (Aufbau der Antwort siehe README des Assistenten). Hier Gruppe `rueckrufe`, Aktionen `erledigt`, `person:<id>`, `spaeter`, `ignorieren`, `sperren`, `box_sperren`, `wiederherstellen`. Ändert der Assistent das Format, hier mitziehen.
-- Karte `frontend/pebs-fritzbox-karte.js`: Reiter Anrufliste, Anrufbeantworter (Spieler mit `<audio>` und signierter Adresse), Sperrliste, Einstellungen. Offene Rückrufe zeigt die Karte nicht – sie werden im peBs Assistent bearbeitet; der Knopf „… Rückrufe offen“ springt mit `window.pebsAssistent.oeffnen` (Ansicht „entscheiden“, Gruppe `rueckrufe`) dorthin. Aufbau: oben Hilfen, dann die Bausteine „gleich in allen peBs-Karten“ (Rückmeldung beim Speichern, animierter Aktualisieren-Knopf, ✕ zum Leeren, Markieren und kopieren, Weitergeben) – unverändert aus den anderen peBs-Karten übernehmen, wenn sie sich dort ändern –, dann die Klasse `PebsFritzKarte`. Einstellungen werden als Entwurf bearbeitet und mit einem „Speichern“ übergeben. Einstellung `link` = Ziel beim Tipp auf die Handy-Meldung; der Knopf „Rückrufe im peBs Assistent eintragen“ (nur mit Assistent) liest den Websocket `pebs_assistent/ort` (`pfad`) und setzt `<pfad>?pebs=entscheiden&pebs_ziel=pebs_fritzbox&pebs_gruppe=rueckrufe` – ändert der Assistent Websocket oder diese Parameter, hier mitziehen. Jeder Reiter endet mit zugeklappten Erklärungen (`_erkl…`) – neue Funktionen dort beschreiben.
+- Karte `frontend/pebs-fritzbox-karte.js`: Reiter Anrufliste, Anrufbeantworter (Spieler mit `<audio>` und signierter Adresse), Sperrliste; Einstellungen und Erklärungen seit 1.12.0 hinter Zahnrad und Fragezeichen über der Karte (siehe „Zahnrad und Fragezeichen“). Offene Rückrufe zeigt die Karte nicht – sie werden im peBs Assistent bearbeitet; der Knopf „… Rückrufe offen“ springt mit `window.pebsAssistent.oeffnen` (Ansicht „entscheiden“, Gruppe `rueckrufe`) dorthin. Aufbau: oben Hilfen, dann die Bausteine „gleich in allen peBs-Karten“ (Rückmeldung beim Speichern, animierter Aktualisieren-Knopf, ✕ zum Leeren, Markieren und kopieren, Weitergeben) – unverändert aus den anderen peBs-Karten übernehmen, wenn sie sich dort ändern –, dann die Klasse `PebsFritzKarte`. Einstellungen werden als Entwurf bearbeitet und mit einem „Speichern“ übergeben. Einstellung `link` = Ziel beim Tipp auf die Handy-Meldung; der Knopf „Rückrufe im peBs Assistent eintragen“ (nur mit Assistent) liest den Websocket `pebs_assistent/ort` (`pfad`) und setzt `<pfad>?pebs=entscheiden&pebs_ziel=pebs_fritzbox&pebs_gruppe=rueckrufe` – ändert der Assistent Websocket oder diese Parameter, hier mitziehen. Jeder Reiter liefert zugeklappte Erklärungen (`_erkl…`, Teil `erkl`) – neue Funktionen dort beschreiben; gezeigt werden sie seit 1.12.0 hinter dem Fragezeichen.
 
 ## Position halten (gemeinsamer Baustein)
 
@@ -260,3 +260,24 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Neue Auswahllisten mit Namen (Personen, Kategorien, Konten, Gruppen …) immer mit `data-pebs-az` anlegen. Vorbild für
   Sortieren schon beim Erzeugen: peBs Geräteverwaltung (`az`, `azPaare`). Erklärt zugeklappt in der Hilfe der Karte
   („Auswahllisten von A bis Z“).
+
+## Zahnrad und Fragezeichen (ab 1.12.0, Muster für alle peBs-Karten)
+
+- Wunsch des Nutzers (30.12.2026, Regel für alle seine Karten, diese Karte ist das Muster): Einstellungen nur hinter einem
+  Zahnrad rechts außen, Erklärungen nur hinter einem Fragezeichen links daneben. Nur die Zeichen öffnen (nicht die ganze
+  Zeile, kein Pfeil nach unten). Der Bereich geht direkt darunter auf; oben und unten je eine schmale, etwas dunklere
+  Zeile mit Pfeil nach oben, die auf ganzer Breite schließt. Einstellungen: hellgrau, 2 px oranger Rand. Erklärungen:
+  zartes Grün, 2 px grüner Rand (Farbvorschlag von Claude, vom Nutzer noch nicht bestätigt).
+- Den Reiter „Einstellungen“ gibt es nicht mehr – nicht wieder einbauen. `tab: einstellungen` in der Kartenkonfiguration
+  und Links mit `data-tab="einstellungen"` öffnen den Bereich.
+- Aufbau im Schattenbaum, vor `ha-card`: `#leiste` (`_leisteHtml`: Fragezeichen, Zahnrad, Punkt bei ungespeicherten
+  Änderungen), `#hilfe` und `#einst` (Klasse `.pl`, Gerüst steht fest in `_render`), Inhalt in `#hilfe-inhalt` bzw.
+  `#einst-inhalt` über `_bereichZeichnen` (setzt Teile nur bei Änderung, nie, während darin getippt wird).
+- Erklärungen (`_hilfeTeile`): bei offenen Einstellungen zuerst `_erklEinstellungen()`, dann der Teil `erkl` des offenen
+  Reiters, dann `_erklBedienung()` (allgemein). `_render` nimmt den Teil `erkl` aus dem Reiter heraus. Neue Erklärungen
+  weiter im `_erkl…` des Reiters schreiben.
+- peBs Menü-Zahlen (ab 2.14.0): `pebsEinstellungenPlatz()` gibt bei offenen Einstellungen `#einst-mz` zurück, sonst
+  `null`. Menü-Zahlen hängt dort seine Schalter „Im Menü mitzählen“ ein und zeigt für diese Karte kein eigenes Zahnrad.
+  Ohne Menü-Zahlen fehlen nur diese Schalter.
+- Tests: Block „Fragezeichen und Zahnrad“ am Ende von `tests/karte_test.mjs`. Im Test-Browser geprüft (30.12.2026).
+
