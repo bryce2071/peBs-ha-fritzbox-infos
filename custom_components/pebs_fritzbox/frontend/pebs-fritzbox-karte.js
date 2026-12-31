@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.14.0";
+const VERSION = "1.15.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2695,8 +2695,8 @@ class PebsFritzKarte extends HTMLElement {
     const wurzel = this.shadowRoot;
     if (!this._gebaut) {
       wurzel.innerHTML = `<style>${this._css()}</style><div id="leiste"></div>
-        <div id="hilfe" class="pl pl-hilfe" hidden><button type="button" class="pl-zu" data-aktion="hilfe-zu" title="Erklärungen schließen"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>Erklärungen</span><b>▴</b></button><div id="hilfe-inhalt" class="pl-inhalt"></div><button type="button" class="pl-zu unten" data-aktion="hilfe-zu" data-unten="1" title="Erklärungen schließen"><b>▴</b>Erklärungen schließen</button></div>
-        <div id="einst" class="pl pl-einst" hidden><button type="button" class="pl-zu" data-aktion="einst-zu" title="Einstellungen schließen"><ha-icon icon="mdi:cog-outline"></ha-icon><span>Einstellungen</span><b>▴</b></button><div id="einst-inhalt" class="pl-inhalt"></div><div id="einst-mz" class="pl-inhalt pl-mz"></div><button type="button" class="pl-zu unten" data-aktion="einst-zu" data-unten="1" title="Einstellungen schließen"><b>▴</b>Einstellungen schließen</button></div>
+        <div id="hilfe" class="pl pl-hilfe" hidden><button type="button" class="pl-zu" data-aktion="hilfe-zu" title="Erklärungen schließen"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>Erklärungen</span><i class="pl-version">Version ${VERSION}</i><b>▴</b></button><div id="hilfe-inhalt" class="pl-inhalt"></div><button type="button" class="pl-zu unten" data-aktion="hilfe-zu" data-unten="1" title="Erklärungen schließen"><b>▴</b>Erklärungen schließen</button></div>
+        <div id="einst" class="pl pl-einst" hidden><button type="button" class="pl-zu" data-aktion="einst-zu" title="Einstellungen schließen"><ha-icon icon="mdi:cog-outline"></ha-icon><span>Einstellungen</span><i class="pl-version">Version ${VERSION}</i><b>▴</b></button><div id="einst-inhalt" class="pl-inhalt"></div><div id="einst-mz" class="pl-inhalt pl-mz"></div><button type="button" class="pl-zu unten" data-aktion="einst-zu" data-unten="1" title="Einstellungen schließen"><b>▴</b>Einstellungen schließen</button></div>
         <ha-card><div id="kopf"></div><div id="klingelt"></div><nav id="tabs" class="tabs"></nav><div id="inhalt" class="inhalt"></div></ha-card>`;
       this._teile = {};
       this._bereiche = {};
@@ -3232,7 +3232,7 @@ class PebsFritzKarte extends HTMLElement {
       <tr><td>FRITZ!Box</td><td>${esc([f.modell, f.firmware ? `FRITZ!OS ${f.firmware}` : "", f.host].filter(Boolean).join(" · ") || "–")}${f.eintrag ? `<br><small>Zugang von FRITZ!Box Tools „${esc(f.eintrag)}“</small>` : ""}</td></tr>
       ${zeile("Anrufliste", f)}${zeile("Telefonbücher", s.telefonbuch)}${zeile("Eigene Nummern", s.nummern)}${zeile("Sperrliste", s.sperrliste)}
       <tr><td>Nächster Abruf</td><td><small>${esc(s.naechster_abruf ? `${this._uhr.uhrzeit(s.naechster_abruf)} Uhr` : "–")}</small></td></tr>
-      </tbody></table></div><div class="stand">peBs FRITZ!Box-Infos ${VERSION}</div>`;
+      </tbody></table></div>`;
   }
 
   _erklEinstellungen() {
@@ -3268,6 +3268,7 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Zuordnung in zwei festen Spalten (neu in 1.13.5):</b> Links steht immer die Bezeichnung (Rufnummer, Telefonbuch, Telefon, festgelegte Nummer), rechts der Inhalt – in jeder Tabelle beginnt die rechte Spalte bündig an derselben Stelle, auch die Überschriften „gehört“, „Kontakte von“ und „Meldung“. Bei den festgelegten Nummern steht der Papierkorb direkt hinter dem Text. Am Handy teilen sich die Spalten die Breite.</li>
       <li><b>Kräftigere Balken (neu in 1.13.2):</b> Die Balken der Überschriften sind deutlich dunkler – in den Erklärungen kräftig grün, in den Einstellungen kräftig grau. So unterbrechen sie den Bereich klar, und du siehst sofort, wo ein Abschnitt aufhört und der nächste anfängt.</li>
       <li><b>Kopf- und Fußzeile in der Rahmenfarbe (neu in 1.13.3):</b> Die Zeile ganz oben („Erklärungen“ bzw. „Einstellungen“) und die Zeile ganz unten zum Schließen haben dieselbe Farbe wie der Rahmen – grün bei den Erklärungen, blau bei den Einstellungen – mit weißer Schrift. So gehören sie sichtbar zum Rahmen, und die Balken der Überschriften dazwischen heben sich besser ab.</li>
+      <li><b>Wie in den anderen Karten (neu in 1.15):</b> Die aufklappbaren Zeilen sind hinterlegt – zugeklappt grau, aufgeklappt hellgrün (Erklärungen) bzw. hellblau (Einstellungen), oben und an der Zeile „Zuklappen“ unten – und schmaler. Die feinen Trennlinien und die Leerräume vor den Überschriften sind weg. Die Versionsnummer steht rechts in der Kopfzeile von „Erklärungen“ und „Einstellungen“ (nicht mehr unter „Stand“).</li>
       <li><b>Einstellungen in Blau (neu in 1.13.4):</b> Rahmen, Kopf- und Fußzeile der Einstellungen und das offene Zahnrad sind blau statt orange. Orange bleibt für die Zahlen im Menü und für den Punkt am Zahnrad bei ungespeicherten Änderungen.</li>
       <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
       <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
@@ -3634,6 +3635,26 @@ class PebsFritzKarte extends HTMLElement {
       .pl details.erkl { margin: 0; padding: 0; border-top: 0; } .pl details.erkl summary { font-size: 14px; color: var(--ink); padding-top: 8px; padding-bottom: 8px; } .pl .erkl-text { font-size: 13.5px; }
       .pl details.erkl + details.erkl { margin-top: 0; border-top: 1px solid color-mix(in srgb, var(--pl-farbe) 18%, transparent); }
       .pl .speicherleiste { background: var(--pl-grund); }
+      /* ab 1.15.0 wie in den übrigen peBs-Karten (Baustein PebsLeiste, Stand peBs YouTube-Serien 1.26.5): */
+      /* Versionsnummer rechts in der Kopfzeile */
+      .pl-zu .pl-version { flex: none; font-style: normal; font-weight: 400; font-size: 12px; opacity: .9; }
+      /* (mit #hilfe/#einst, damit die Regeln vor dem Baustein PebsKlappen gelten) aufklappbare Zeilen hinterlegt: zugeklappt grau, aufgeklappt oben und unten in der Farbe des Bereichs (hellgrün bzw. hellblau), schmaler */
+      .pl { --pl-zeile: color-mix(in srgb, var(--primary-text-color) 9%, var(--pl-grund)); --pl-zeile-offen: color-mix(in srgb, var(--pl-farbe) 26%, var(--pl-grund)); }
+      :is(#hilfe, #einst) details > summary { background-color: var(--pl-zeile); }
+      :is(#hilfe, #einst) details[open] > summary, :is(#hilfe, #einst) details[open]::after { background-color: var(--pl-zeile-offen); }
+      :is(#hilfe, #einst) details[open]::after { border-top: 0; color: var(--ink); }
+      #hilfe details.erkl > summary { margin: 0 -12px; padding: 4px 42px 4px 12px; min-height: 0; }
+      #hilfe details > summary::after { right: 12px; }
+      #hilfe details[open]::after { margin: 10px -12px 0; padding: 2px 42px 2px 12px; background-position: right 12px center; }
+      #hilfe details > :not(summary) { margin-top: 8px; }
+      #einst details[open]::after { padding-top: 2px; padding-bottom: 2px; }
+      /* keine feinen Trennlinien mehr: die Balken und die hinterlegten Zeilen trennen schon */
+      .pl details.erkl + details.erkl { border-top: 0; margin-top: 2px; }
+      .pl-einst #einst-inhalt hr { display: none; } .pl-mz { border-top: 0; }
+      /* kein Leerraum vor den Überschriften-Balken: der erste direkt unter der Kopfzeile, sonst 6 px */
+      .pl-einst .pl-inhalt { padding-top: 0; }
+      .pl-einst #einst-inhalt h4 { margin-top: 6px; }
+      .pl-einst #einst-inhalt [data-bteil]:first-child > h4:first-child { margin-top: 0; }
       details.erkl { margin: 14px 0 4px; border-top: 1px solid var(--rand); padding-top: 6px; }
       details.erkl + details.erkl { margin-top: 4px; }
       details.erkl summary { cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); list-style: none; } details.erkl summary::-webkit-details-marker { display: none; }

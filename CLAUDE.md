@@ -381,3 +381,14 @@ Keine feste Höchstbreite (`max-width` in Pixeln) und kein `margin: 0 auto` am �
 äußerster Behälter). Begrenzt werden dürfen nur einzelne Teile im Inneren (Fenster, Hinweiszettel, Fließtext, einzelne Felder).
 Im Dashboard steht eine Karte, die allein auf einer Ansicht ist, in einer Ansicht vom Typ `panel` – eine Abschnitts-Ansicht
 (`sections`) begrenzt die Breite selbst. In der Karte zugeklappt erklärt („Volle Breite“).
+
+## Aussehen wie der gemeinsame Baustein (ab 1.15.0)
+
+- Wunsch des Nutzers (31.12.2026): Fragezeichen und Zahnrad überall gleich. Die übrigen Karten nutzen den Baustein `PebsLeiste`
+  (Vorlage peBs-ha-update-ueberwachung, Stand peBs YouTube-Serien 1.26.5). Diese Karte war das Muster und behält ihre eigene
+  Umsetzung (`#leiste`, `#hilfe`, `#einst`, `_bereichZeichnen` – zeichnet in Teilen, die Tests hängen daran); angeglichen ist
+  das Aussehen: aufklappbare Zeilen hinterlegt (`--pl-zeile`, `--pl-zeile-offen`) und schmaler, keine feinen Trennlinien,
+  kein Leerraum vor den Überschriften-Balken, Versionsnummer in der Kopfzeile (`.pl-version`; die Zeile unter „Stand“ ist weg).
+- Ändert sich das Aussehen im Baustein `PebsLeiste`, die Stilregeln hier von Hand nachziehen (Block „ab 1.15.0“ in `_css`).
+  Ein Wechsel auf den Baustein selbst ist offen – nur nötig, wenn er Funktionen bekommt, die es hier nicht gibt.
+- Nur mit den Tests geprüft (`pytest`, `node tests/karte_test.mjs`), nicht im Bild.

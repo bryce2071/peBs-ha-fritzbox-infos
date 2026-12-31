@@ -261,7 +261,10 @@ console.log("Einstellungen übersichtlicher: ok");
   assert.ok(kopfGrau >= 25 && kopfGrau >= grundGrau * 3, "Einstellungen: Balken deutlich dunkler als der Grund");
   assert.ok(/\.pl-zu \{[^}]*background: var\(--pl-farbe\)[^}]*color: #fff/.test(quelle), "Kopf- und Fußzeile: Rahmenfarbe, weiße Schrift");
   assert.ok(/\.pl \{ --pl-farbe: #1976d2;/.test(quelle) && /\.pl-knopf\.einst\.an \{ color: #1976d2; \}/.test(quelle), "Einstellungen blau statt orange (ab 1.13.4)");
-  assert.ok(!quelle.includes("--pl-zeile"), "keine eigene Farbe mehr für die Zeilen zum Schließen");
+  // ab 1.15.0 heißt --pl-zeile wie im Baustein PebsLeiste: Farbe der aufklappbaren Zeilen, nicht der Zeilen zum Schließen
+  assert.ok(!/\.pl-zu[^{]*\{[^}]*--pl-zeile/.test(quelle), "keine eigene Farbe mehr für die Zeilen zum Schließen");
+  assert.ok(quelle.includes(":is(#hilfe, #einst) details > summary { background-color: var(--pl-zeile); }") && quelle.includes(":is(#hilfe, #einst) details[open]::after { background-color: var(--pl-zeile-offen); }"), "aufklappbare Zeilen hinterlegt (ab 1.15.0)");
+  assert.ok(quelle.includes('<i class="pl-version">Version ${VERSION}</i>') && !quelle.includes('class="stand">peBs FRITZ!Box-Infos'), "Version in der Kopfzeile, nicht mehr unter „Stand“ (ab 1.15.0)");
   const k = new Karte();
   k.setConfig({});
   k._hass = hass; k._uhr = karte._uhr; k._d = ansicht;
