@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.16.0";
+const VERSION = "1.16.1";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -3363,6 +3363,7 @@ class PebsFritzKarte extends HTMLElement {
       <li>Nur die beiden Zeichen öffnen, nicht die ganze Zeile. <b>Schließen</b>: oben oder unten auf die schmale Zeile mit dem Pfeil nach oben tippen (ganze Breite) – oder noch einmal auf das Zeichen.</li>
       <li>Die Schalter <b>Im Menü mitzählen</b> (orange Zahlen links im Menü) stehen ganz unten in den Einstellungen.</li></ul>`)
       + this._erkl("ei-bedienung", "Bedienung der Karte", `<ul>
+      <li><b>Sprung in den Berater – und genau dorthin zurück (neu mit peBs Assistent 1.126):</b> Der Knopf mit den offenen Rückrufen öffnet im peBs Assistenten gleich die Rückrufe. „Zurück zur FRITZ!Box“ und die Zurück-Geste führen in denselben Reiter an dieselbe Stelle – mit allem, was dort aufgeklappt, gefiltert oder gesucht war. Gemerkt wird das nur auf diesem Gerät.</li>
       <li><b>Claude hakt mit ab (neu in 1.7):</b> Fragst du Claude unter einem Anruf mit offenem Rückruf und schreibst, dass du schon zurückgerufen hast oder kein Rückruf nötig ist, hakt Claude den Rückruf selbst ab – unter der Antwort steht, was abgehakt wurde, mit „Rückgängig“. Die Meldungen auf den Handys verschwinden wie bei „Erledigt“.</li>
       <li><b>Claude antworten (neu in 1.4):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.</li>
       <li><b>Volle Breite (neu in 1.14):</b> Die Karte nutzt immer die ganze Breite des Fensters – am Handy, am Tablet und am Rechner. Sie ist nicht mehr auf eine feste Breite begrenzt und steht nicht mehr schmal in der Mitte.</li>
