@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.15.0";
+const VERSION = "1.15.1";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -2917,7 +2917,7 @@ class PebsFritzKarte extends HTMLElement {
     this._abFrage = null;
     this._render();
     try {
-      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/pebs_fritzbox/ab/${Number(tam)}/${Number(index)}`, expires: 900 });
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/pebs_fritzbox/ab/${Number(tam)}/${Number(index)}`, expires: 3600 });
       if (this._spieler && this._spieler.tam === Number(tam) && this._spieler.index === Number(index)) this._spieler.url = r.path;
     } catch (err) {
       if (this._spieler) this._spieler.fehler = `Abspielen nicht möglich: ${err?.message || err}`;

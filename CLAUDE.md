@@ -392,3 +392,11 @@ Im Dashboard steht eine Karte, die allein auf einer Ansicht ist, in einer Ansich
 - Ändert sich das Aussehen im Baustein `PebsLeiste`, die Stilregeln hier von Hand nachziehen (Block „ab 1.15.0“ in `_css`).
   Ein Wechsel auf den Baustein selbst ist offen – nur nötig, wenn er Funktionen bekommt, die es hier nicht gibt.
 - Nur mit den Tests geprüft (`pytest`, `node tests/karte_test.mjs`), nicht im Bild.
+
+## Signierte Links gelten mindestens eine Stunde (ab 1.15.1, Regel für alle peBs-Karten)
+
+- Anlass 2.1.2027: Vorschauen luden mit `auth/sign_path` und `expires: 120`; die Abrufe kamen erst nach Ablauf an. Home
+  Assistant zählt jeden abgelaufenen Link als falsche Anmeldung (`http.ban`) und sperrte die Internet-Adresse des Hauses
+  (403 in der App, für alle Geräte im WLAN über Nabu Casa). Deshalb nie kürzer als `expires: 3600`.
+- Die Sperre steht in `/config/ip_bans.yaml` und bleibt über einen Neustart bestehen; aufgehoben ist sie erst, wenn der
+  Eintrag dort gelöscht und Home Assistant danach neu gestartet ist.
