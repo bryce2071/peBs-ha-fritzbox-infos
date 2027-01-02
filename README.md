@@ -56,7 +56,8 @@ es beide (bzw. alle mit Haken bei „bekommt Unklares“).
   „immer an …“ bzw. „nie melden“ für die Nummer und bei Anrufen mit Nachricht *Nachricht anhören*.
 - **Anrufbeantworter** – Nachrichten der FRITZ!Box mit *Anhören* (Spieler oben im Reiter), *Als gehört/neu markieren*,
   *Löschen* (in der FRITZ!Box) und *Alle abgehörten löschen*.
-- **Sperrliste** – die Rufsperren für ankommende Anrufe mit *Aufheben*, dazu ein Feld zum Sperren einer Nummer.
+- **Sperrliste** – die Rufsperren für ankommende Anrufe mit *Aufheben*, dazu ein Feld zum Sperren einer Nummer. Bei einem
+  gesperrten Anruf klappt „Sperrliste zeigen“ sie gleich in der Anrufliste auf (ab 1.16.0).
 - **Einstellungen** (seit 1.12.0 hinter dem Zahnrad oben rechts über der Karte, kein Reiter mehr; Erklärungen hinter dem Fragezeichen links daneben; seit 1.13.0 dort Überschriften als durchgehender Balken (seit 1.13.2 deutlich dunkler), jede aufklappbare Zeile mit Doppelpfeil, auf ganzer Breite antippbar und unten mit „Zuklappen“) – Personen mit ihren Kanälen und Testmeldung, Zuordnung (eigene Rufnummern, Telefonbücher, Telefone,
   festgelegte Nummern), was gemeldet wird, Erinnerung und Ruhezeit, Verbindung, zuletzt gesendete Meldungen.
 

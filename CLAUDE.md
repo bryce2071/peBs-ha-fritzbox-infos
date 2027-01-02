@@ -405,3 +405,17 @@ Im Dashboard steht eine Karte, die allein auf einer Ansicht ist, in einer Ansich
   (403 in der App, für alle Geräte im WLAN über Nabu Casa). Deshalb nie kürzer als `expires: 3600`.
 - Die Sperre steht in `/config/ip_bans.yaml` und bleibt über einen Neustart bestehen; aufgehoben ist sie erst, wenn der
   Eintrag dort gelöscht und Home Assistant danach neu gestartet ist.
+
+## Aufklappen statt Springen, Doppelpfeil an jeder Zeile (ab 1.16.0)
+
+- Regeln des Nutzers (2.1.2027) für alle peBs-Karten: (1) „So wenig wie möglich rumspringen“ – was er antippt, öffnet sich
+  genau dort als aufklappender Bereich; springen darf nur der Weg in den Persönlichen Berater. (2) Jede aufklappbare Zeile
+  hat rechts einen Doppelpfeil (kein einfacher Pfeil links – der sieht aus wie ein Haken), reagiert auf ganzer Breite und
+  hat unten eine Zeile „Zuklappen“, ebenfalls auf ganzer Breite.
+- Baustein `PebsKlappen` (Stand 02.01.2027, gleich in allen Karten) kann das auch für Bereiche mit eigenem Verfahren:
+  `${PebsKlappen.kopf(offen)}` in die Zeile oben (`kopf(offen, true)` mit dem Wort „aufklappen“, `kopf(offen, false, true)`,
+  wenn der Inhalt in derselben Zeile steckt), `${PebsKlappen.fuss('data-aktion="…"')}` ans Ende mit denselben data-Angaben,
+  `${PebsKlappen.kopfKlein(offen)}` an kleine Knöpfe. Keine eigenen `mdi:chevron-up/down` mehr in solche Zeilen.
+- Gesperrter Anruf: „Sperrliste zeigen“ (Aktion `sperr-auf`, Zustand `this._sperrAuf` = Schlüssel des Anrufs) klappt die Liste am Anruf auf.
+  `_sperrTabelle(norm)` zeichnet sie dort und im Reiter; mit `norm` steht der Eintrag oben, der diese Nummer sperrt (genaue Nummer vor
+  Bereich, wie `logik.sperre_finden`). Der Reiter „Sperrliste“ bleibt für die ganze Liste und das Sperren von Hand.

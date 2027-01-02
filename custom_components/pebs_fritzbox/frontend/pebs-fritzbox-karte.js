@@ -14,7 +14,7 @@
  * Ab 1.12.0: Über der Karte stehen rechts ein Fragezeichen und ein Zahnrad. Das Zahnrad öffnet direkt darunter die
  * Einstellungen (früher ein Reiter), das Fragezeichen alle Erklärungen zum offenen Reiter (früher unten im Reiter).
  */
-const VERSION = "1.15.2";
+const VERSION = "1.16.0";
 const DOMAIN = "pebs_fritzbox";
 const HERKUNFT = "peBs FRITZ!Box-Infos";
 const TABS = [
@@ -3085,7 +3085,7 @@ class PebsFritzKarte extends HTMLElement {
       <li><b>Zuletzt aktualisiert (neu in 1.6):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.</li>
       <li>Alle Anrufe der letzten 14 Tage aus der FRITZ!Box: verpasst (rot), beim Anrufbeantworter (orange), angenommen (grün), ausgehend (blau), abgewiesen (grau). Interne Gespräche zwischen den Telefonen fehlen.</li>
       <li>Bei eingehenden Anrufen steht, wer die Meldung bekommt bzw. bekommen würde – angetippt auch, warum.</li>
-      <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung; es klingelt trotzdem), <b>In der FRITZ!Box sperren</b> (neu in 1.9: es klingelt nicht mehr, siehe Reiter „Sperrliste“) oder die Regel wieder löschen. Festgelegte Nummern stehen auch in den Einstellungen.</li>
+      <li>Angetippt lässt sich für die Nummer festlegen: <b>immer an …</b> (geht allem anderen vor), <b>nie melden</b> (z. B. Werbung; es klingelt trotzdem), <b>In der FRITZ!Box sperren</b> (neu in 1.9: es klingelt nicht mehr) oder die Regel wieder löschen. Ist die Nummer schon gesperrt, klappt „Sperrliste zeigen“ die Liste gleich am Anruf auf, mit „Aufheben“ (neu in 1.16). Festgelegte Nummern stehen auch in den Einstellungen.</li>
       <li>Die Suche findet Namen, Nummern (auch Teile) und Telefone.</li>
       <li><b>Aufgaben und Fragen schließen sich mit (peBs-Verbund, neu in 1.5):</b> Hast du an einem Anruf „Als Aufgabe“ („Zurückrufen: …“) oder „Claude fragen“ genutzt, hakt peBs Familienaufgaben die Aufgabe ab und die Claude-Frage wird abgelegt, sobald der Rückruf erledigt ist – auch wenn er sich von selbst erledigt (zurückgerufen oder wieder angerufen und rangegangen) oder „Kein Rückruf nötig“ war. Wird er wieder offen, geht auch die Aufgabe wieder auf. Im peBs Assistenten steht unter dem Rückruf zugeklappt „Dazu in anderen Integrationen“ mit Aufgabe und Frage.</li></ul>`);
   }
@@ -3094,7 +3094,7 @@ class PebsFritzKarte extends HTMLElement {
 
   /* Beim aufgeklappten Anruf: sperren (mit Rückfrage) oder Hinweis, dass die Nummer gesperrt ist */
   _sperrZeile(a) {
-    if (a.gesperrt) return `<div class="mehr-zeile"><span class="mehr-titel">FRITZ!Box</span><span class="klein">Diese Nummer ist gesperrt.</span><button type="button" class="knopf klein flach" data-aktion="tab" data-tab="sperrliste"><ha-icon icon="mdi:phone-lock"></ha-icon><span>Zur Sperrliste</span></button></div>`;
+    if (a.gesperrt) return `<div class="mehr-zeile"><span class="mehr-titel">FRITZ!Box</span><span class="klein">Diese Nummer ist gesperrt.</span><button type="button" class="knopf klein flach" data-aktion="sperr-auf" data-key="${esc(a.schluessel)}"${PebsKlappen.kopfKlein(this._sperrAuf === a.schluessel)}><ha-icon icon="mdi:phone-lock"></ha-icon><span>Sperrliste zeigen</span></button></div>${this._sperrAuf === a.schluessel ? `<div class="sperr-hier">${this._sperrFehler()}${this._sperrTabelle(a.norm)}${PebsKlappen.fuss(`data-aktion="sperr-auf" data-key="${esc(a.schluessel)}"`)}</div>` : ""}`;
     if (!a.sperrbar) return "";
     const key = `anruf:${a.schluessel}`;
     if (this._sperrFrage === key) {
@@ -3104,20 +3104,33 @@ class PebsFritzKarte extends HTMLElement {
     return `<div class="mehr-zeile"><span class="mehr-titel">FRITZ!Box</span><button type="button" class="knopf klein flach" data-aktion="box-frage" data-key="${esc(key)}"><ha-icon icon="mdi:phone-lock"></ha-icon><span>In der FRITZ!Box sperren</span></button></div>`;
   }
 
-  _tabSperrliste() {
-    const liste = this._d?.sperrliste || [];
+  _sperrFehler() {
     const s = this._d?.status?.sperrliste || {};
-    const fehler = s.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>Die Sperrliste ließ sich nicht lesen.</b><div>${esc(s.fehler)}</div></div></div>` : "";
-    const neu = `<h4><ha-icon icon="mdi:phone-plus-outline"></ha-icon>Nummer sperren</h4><div class="pk-neu"><input class="feld" type="tel" data-feld="sperr-nr" value="${esc(this._sperrNr)}" placeholder="Nummer mit Vorwahl" autocomplete="off"><input class="feld" type="text" data-feld="sperr-name" value="${esc(this._sperrName)}" placeholder="Name (freiwillig)" autocomplete="off"><button type="button" class="knopf klein" data-aktion="box-sperren" data-feldwert="1"><ha-icon icon="mdi:phone-lock"></ha-icon><span>Sperren</span></button></div>`;
+    return s.fehler ? `<div class="hinweis-box fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div><b>Die Sperrliste ließ sich nicht lesen.</b><div>${esc(s.fehler)}</div></div></div>` : "";
+  }
+
+  /* Die gesperrten Nummern mit „Aufheben“ – im Reiter und ab 1.16.0 auch aufgeklappt am Anruf; dort steht der Eintrag,
+     der diese Nummer sperrt (genaue Nummer vor Bereich, wie logik.sperre_finden), ganz oben. */
+  _sperrTabelle(norm = "") {
+    const alle = this._d?.sperrliste || [];
+    const s = this._d?.status?.sperrliste || {};
+    const hat = (x, bereich) => (x.nummern || []).some((n) => (bereich ? n.bereich && n.norm && String(norm).startsWith(n.norm) : !n.bereich && n.norm === norm));
+    const treffer = norm ? alle.find((x) => hat(x, false)) || alle.find((x) => hat(x, true)) : null;
+    const liste = treffer ? [treffer, ...alle.filter((x) => x !== treffer)] : alle;
     const zeilen = liste.map((x) => {
+      const diese = x === treffer;
       const key = `liste:${x.uid}`;
       const nummern = (x.nummern || []).map((n) => esc(n.anzeige)).join(", ");
       const frage = this._sperrFrage === key ? `<div class="frage"><b>Sperre für ${nummern} aufheben?</b> <small>Dann klingelt es bei ${(x.nummern || []).length > 1 ? "diesen Nummern" : "dieser Nummer"} wieder.</small><div class="knoepfe"><button type="button" class="knopf klein rot-voll" data-aktion="box-auf" data-nummer="${esc(x.nummern?.[0]?.norm || "")}" data-uid="${esc(x.uid)}"><span>Sperre aufheben</span></button><button type="button" class="knopf klein flach" data-aktion="box-nein">Abbrechen</button></div></div>` : "";
       const knopf = x.uid === null || x.uid === undefined || frage ? "" : `<button type="button" class="knopf klein flach" data-aktion="box-frage" data-key="${esc(key)}"><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon><span>Aufheben</span></button>`;
-      return `<tr><td>${nummern}${x.name ? `<br><small>${esc(x.name)}</small>` : ""}${frage}</td><td>${knopf}</td></tr>`;
+      return `<tr${diese ? ' class="diese"' : ""}><td>${nummern}${diese ? ` <span class="chip">diese Nummer</span>` : ""}${x.name ? `<br><small>${esc(x.name)}</small>` : ""}${frage}</td><td>${knopf}</td></tr>`;
     }).join("");
-    const tab = liste.length ? `<h4><ha-icon icon="mdi:phone-lock"></ha-icon>Gesperrt <small>(${liste.length})</small></h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${zeilen}</tbody></table></div>` : s.ok ? this._leer("mdi:phone-check", "In der FRITZ!Box ist keine Nummer gesperrt.") : fehler ? "" : this._leer("mdi:progress-clock", "Sperrliste noch nicht gelesen.");
-    return [["sperrfehler", fehler], ["sperrneu", neu], ["sperrliste", tab], ["erkl", this._erklSperrliste()]];
+    return liste.length ? `<h4><ha-icon icon="mdi:phone-lock"></ha-icon>Gesperrt <small>(${liste.length})</small></h4><div class="tabelle-rahmen"><table class="tbl"><tbody>${zeilen}</tbody></table></div>` : s.ok ? this._leer("mdi:phone-check", "In der FRITZ!Box ist keine Nummer gesperrt.") : s.fehler ? "" : this._leer("mdi:progress-clock", "Sperrliste noch nicht gelesen.");
+  }
+
+  _tabSperrliste() {
+    const neu = `<h4><ha-icon icon="mdi:phone-plus-outline"></ha-icon>Nummer sperren</h4><div class="pk-neu"><input class="feld" type="tel" data-feld="sperr-nr" value="${esc(this._sperrNr)}" placeholder="Nummer mit Vorwahl" autocomplete="off"><input class="feld" type="text" data-feld="sperr-name" value="${esc(this._sperrName)}" placeholder="Name (freiwillig)" autocomplete="off"><button type="button" class="knopf klein" data-aktion="box-sperren" data-feldwert="1"><ha-icon icon="mdi:phone-lock"></ha-icon><span>Sperren</span></button></div>`;
+    return [["sperrfehler", this._sperrFehler()], ["sperrneu", neu], ["sperrliste", this._sperrTabelle()], ["erkl", this._erklSperrliste()]];
   }
 
   _erklSperrliste() {
@@ -3125,6 +3138,7 @@ class PebsFritzKarte extends HTMLElement {
       <li>Hier stehen die <b>Rufsperren für ankommende Anrufe</b> der FRITZ!Box – dieselben wie dort unter Telefonie → Rufbehandlung → Rufsperren. Bei gesperrten Nummern klingelt kein Telefon mehr.</li>
       <li><b>Sperren</b> geht an drei Stellen: in der Anrufliste (Anruf antippen → „In der FRITZ!Box sperren“), im Persönlichen Assistenten beim offenen Rückruf und hier mit dem Nummernfeld.</li>
       <li>Beim Sperren wird ein offener Rückruf dieser Nummer geschlossen, und sie wird auch als abgewiesener Anruf nicht mehr gemeldet. Hast du nur <b>nie melden</b> gewählt, klingelt es weiter – es kommt nur keine Meldung.</li>
+      <li><b>Gleich am Anruf (neu in 1.16):</b> Bei einem gesperrten Anruf klappt „Sperrliste zeigen“ diese Liste direkt darunter auf, der passende Eintrag steht oben. Der Reiter wechselt dabei nicht.</li>
       <li><b>Aufheben</b> löscht den Eintrag in der FRITZ!Box. Danach klingelt es wieder, und die Nummer wird wieder gemeldet – außer du hattest vorher selbst „nie melden“ gewählt.</li>
       <li>Eine Nummer mit … am Ende sperrt alles, was so anfängt. Solche Bereiche, ganze Telefonbücher und anonyme Anrufer sperrst du in der FRITZ!Box selbst.</li>
       <li>Werbeanrufer wechseln oft die letzten Ziffern – dann klingelt es trotz Sperre mit der nächsten Nummer.</li>
@@ -3454,6 +3468,7 @@ class PebsFritzKarte extends HTMLElement {
       }, { laeuft: "Wird gewählt …", ok: "✓ FRITZ!Box wählt", fehler: "✗ Nicht gewählt" });
       return;
     }
+    if (a === "sperr-auf") { const k = el.dataset.key; this._sperrAuf = this._sperrAuf === k ? null : k; this._teilNeu("liste", this._anrufListe()); return; }
     if (a === "box-frage") { this._sperrFrage = el.dataset.key; this._render(); return; }
     if (a === "box-nein") { this._sperrFrage = null; this._render(); return; }
     if (a === "box-sperren" || a === "box-auf") {
@@ -3658,6 +3673,7 @@ class PebsFritzKarte extends HTMLElement {
       .a-icon { --mdc-icon-size: 20px; flex: none; } .anruf.f-rot .a-icon { color: var(--rot); } .anruf.f-orange .a-icon { color: var(--orange); } .anruf.f-gruen .a-icon { color: var(--gruen); } .anruf.f-blau .a-icon { color: var(--blau); } .anruf.f-grau .a-icon { color: var(--ink2); }
       .a-text { flex: 1; min-width: 0; display: flex; flex-direction: column; } .a-wer { font-size: 14px; } .a-unter, .a-fuer { font-size: 12px; color: var(--ink2); }
       .a-zeit { font-size: 12px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .sperr-hier { border: 1px solid var(--rand); border-radius: 10px; padding: 4px 8px; margin: 6px 0; } .sperr-hier h4 { margin-top: 4px; }
       .anruf .mehr { padding: 4px 8px 8px 34px; border-top: 0; margin-top: 0; }
       .person-karte { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 8px 0; } .person-karte.aus { opacity: .6; }
       .pk-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .pk-kopf > ha-icon { --mdc-icon-size: 26px; color: var(--akzent); }

@@ -134,7 +134,12 @@ karte._abFrage = null;
 karte._auf.add(ansicht.anrufe.find((x) => x.gesperrt).schluessel);
 const sperrbar = ansicht.anrufe.find((x) => x.sperrbar && !x.gesperrt && x.art !== "ausgehend");
 karte._auf.add(sperrbar.schluessel);
-pruefen("anrufe", ["In der FRITZ!Box sperren", "in der FRITZ!Box gesperrt", "Zur Sperrliste"]);
+pruefen("anrufe", ["In der FRITZ!Box sperren", "in der FRITZ!Box gesperrt", "Sperrliste zeigen"]);
+// ab 1.16.0: die Sperrliste klappt am Anruf auf, der passende Eintrag steht oben – der Reiter bleibt
+karte._sperrAuf = ansicht.anrufe.find((x) => x.gesperrt).schluessel;
+pruefen("anrufe", ["sperr-hier", "diese Nummer", "Aufheben", "pebs-klapp-fuss"]);
+assert.ok(!/data-aktion="tab" data-tab="sperrliste"/.test(karte._anrufListe()), "kein Sprung in den Reiter Sperrliste");
+karte._sperrAuf = null;
 karte._sperrFrage = `anruf:${sperrbar.schluessel}`;
 pruefen("anrufe", ["in der FRITZ!Box sperren?", "Abbrechen"]);
 pruefen("sperrliste", ["Nummer sperren", "0152 9998877", "Werbung", "Aufheben", "So funktioniert die Sperrliste"]);
